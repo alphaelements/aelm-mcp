@@ -7,6 +7,9 @@ Cargo.lock.orig
 /tmp/
 .DS_Store
 
+# handoff-mcp session state (local working record, not shared)
+.handoff/
+
 # MCP config (user-specific paths)
 .mcp.json
 

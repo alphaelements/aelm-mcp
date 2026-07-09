@@ -113,6 +113,30 @@ pub struct AnalyzeArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GeometryArgs {
+    /// Aelm circuit source (`.aelm` text).
+    pub source: String,
+    /// Include the raw geometry dump (shapes/texts/pins). Large payload (~3.3x) — opt-in for
+    /// interference deep-dives only.
+    #[serde(default)]
+    pub raw: bool,
+    /// Drop `interactive_items` for a lean, findings-first payload.
+    #[serde(default)]
+    pub findings_only: bool,
+    /// Minimum severity: `hint` | `info` | `warning` | `error` (default `warning`).
+    #[serde(default)]
+    pub severity: Option<String>,
+    /// Restrict to specific checkers by id. Invalid ids are rejected. Valid: grid-alignment,
+    /// text-interference, line-interference, bbox-consistency, place-centre-consistency,
+    /// hit-test-padding, drc-geometry-crossref
+    #[serde(default)]
+    pub check: Option<Vec<String>>,
+    /// Restrict analysis to a single module by name (default: first module).
+    #[serde(default)]
+    pub module: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct MoveArgs {
     /// Aelm circuit source (`.aelm` text).
     pub source: String,
@@ -384,6 +408,28 @@ impl AelmMcpServer {
     )]
     async fn extract_bom(&self, Parameters(a): Parameters<AnalyzeArgs>) -> CallToolResult {
         tools::project::extract_bom(&self.cli, &a.source, a.module.as_deref()).await
+    }
+
+    #[tool(
+        description = "Post-render geometry debug dump: raw shapes/texts/pins (opt-in via `raw`, ~3.3x \
+         payload), `interactive_items` (drop via `findings_only`), and automated `findings` from \
+         geometry checkers. Valid `check` ids (case-sensitive, exact match): grid-alignment, \
+         text-interference, line-interference, bbox-consistency, place-centre-consistency, \
+         hit-test-padding, drc-geometry-crossref. Valid `severity` thresholds (case-sensitive): hint, \
+         info, warning, error (default warning). Invalid `check`/`severity` values are rejected before \
+         the circuit is analyzed."
+    )]
+    async fn analyze_geometry(&self, Parameters(a): Parameters<GeometryArgs>) -> CallToolResult {
+        tools::geometry::analyze_geometry(
+            &self.cli,
+            &a.source,
+            a.raw,
+            a.findings_only,
+            a.severity.as_deref(),
+            a.check.as_deref(),
+            a.module.as_deref(),
+        )
+        .await
     }
 
     // ── Edit (Phase 2, dry-run) ─────────────────────────────────────────

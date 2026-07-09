@@ -9,6 +9,7 @@ pub mod docs;
 pub mod edit;
 pub mod examples;
 pub mod generate;
+pub mod geometry;
 pub mod library;
 pub mod parse;
 pub mod parts;
@@ -99,6 +100,20 @@ mod tests {
         let err = CliError::JsonParse("bad".to_string());
         let r = error_result(&err);
         assert_eq!(r.is_error, Some(true));
+    }
+
+    #[test]
+    fn test_error_result_invalid_argument_has_no_misleading_prefix() {
+        let err = CliError::InvalidArgument("invalid severity 'bogus'".to_string());
+        let r = error_result(&err);
+        assert_eq!(r.is_error, Some(true));
+        let text = r.content[0]
+            .raw
+            .as_text()
+            .map(|t| t.text.clone())
+            .expect("expected text content");
+        assert!(!text.contains("failed to parse aelm JSON output"));
+        assert!(text.contains("invalid severity 'bogus'"));
     }
 
     #[test]

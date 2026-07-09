@@ -26,6 +26,13 @@ pub enum CliError {
     #[error("failed to parse aelm JSON output: {0}")]
     JsonParse(String),
 
+    /// A tool argument failed validation before the CLI was ever invoked
+    /// (e.g. an unknown checker id or severity level). Carries a plain,
+    /// self-contained message — no "aelm" framing, since the CLI was never
+    /// run.
+    #[error("{0}")]
+    InvalidArgument(String),
+
     /// I/O error while writing to the child's stdin or reading its output.
     #[error("I/O error communicating with aelm: {0}")]
     Io(#[from] std::io::Error),
@@ -71,6 +78,27 @@ mod tests {
     fn test_json_parse_error_message() {
         let err = CliError::JsonParse("unexpected token".to_string());
         assert!(err.to_string().contains("unexpected token"));
+    }
+
+    #[test]
+    fn test_invalid_argument_message_has_no_misleading_prefix() {
+        let expected = "invalid severity 'bogus': expected one of hint, info, warning, error";
+        let err = CliError::InvalidArgument(expected.to_string());
+        let msg = err.to_string();
+        assert_eq!(msg, expected);
+        assert!(!msg.contains("failed to parse aelm JSON output"));
+        assert!(!msg.contains("aelm exited"));
+    }
+
+    #[test]
+    fn test_invalid_argument_user_message_matches_display() {
+        let err = CliError::InvalidArgument(
+            "invalid check id(s) bogus-id: expected one of grid-alignment".to_string(),
+        );
+        assert_eq!(err.user_message(), err.to_string());
+        assert!(!err
+            .user_message()
+            .contains("failed to parse aelm JSON output"));
     }
 
     #[test]

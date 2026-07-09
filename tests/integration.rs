@@ -307,6 +307,359 @@ async fn test_extract_subcircuit_with_module() {
     );
 }
 
+// ── geometry ───────────────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn test_analyze_geometry_defaults() {
+    let r = tools::geometry::analyze_geometry(&cli(), &rc_source(), false, false, None, None, None)
+        .await;
+    assert!(is_success(&r), "analyze_geometry should succeed");
+    let text = result_text(&r);
+    let v: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+    assert!(v["data"]["interactive_items"].is_array());
+    assert!(v["data"]["findings"].is_array());
+}
+
+#[tokio::test]
+async fn test_analyze_geometry_findings_only_empties_interactive_items() {
+    let r = tools::geometry::analyze_geometry(&cli(), &rc_source(), false, true, None, None, None)
+        .await;
+    assert!(
+        is_success(&r),
+        "analyze_geometry findings_only should succeed"
+    );
+    let text = result_text(&r);
+    let v: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+    let items = v["data"]["interactive_items"]
+        .as_array()
+        .expect("interactive_items should be an array");
+    assert!(items.is_empty(), "interactive_items should be empty");
+}
+
+#[tokio::test]
+async fn test_analyze_geometry_raw_includes_raw_key() {
+    let r = tools::geometry::analyze_geometry(&cli(), &rc_source(), true, false, None, None, None)
+        .await;
+    assert!(is_success(&r), "analyze_geometry raw should succeed");
+    let text = result_text(&r);
+    let v: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+    let raw = v["data"]["raw"]
+        .as_object()
+        .expect("raw should be present as an object");
+    assert!(raw.contains_key("shapes"));
+    assert!(raw.contains_key("texts"));
+    assert!(raw.contains_key("pins"));
+}
+
+#[tokio::test]
+async fn test_analyze_geometry_unparseable_source_errors() {
+    let r =
+        tools::geometry::analyze_geometry(&cli(), "invalid {{{", false, false, None, None, None)
+            .await;
+    assert!(
+        r.is_error == Some(true),
+        "analyze_geometry with unparseable source should error"
+    );
+    let text = result_text(&r);
+    assert!(
+        !text.contains("\"success\""),
+        "no JSON envelope should be recovered on parse failure (stdout was empty)"
+    );
+    assert!(
+        text.contains("parse failed"),
+        "error text should surface the CLI's stderr diagnostic"
+    );
+}
+
+/// An `AelmCli` whose binary path cannot exist. Any attempt to spawn the CLI
+/// fails with `CliError::Spawn`, whose message names the binary path. This
+/// makes "the CLI was never invoked" an *observable* property rather than an
+/// untested claim in a test name.
+fn unspawnable_cli() -> AelmCli {
+    AelmCli::new(
+        PathBuf::from("/nonexistent/aelm-binary-must-not-spawn"),
+        vec![],
+        None,
+    )
+}
+
+#[tokio::test]
+async fn test_analyze_geometry_invalid_check_id_errors_without_invoking_cli() {
+    let check = vec!["bogus-id".to_string()];
+    let r = tools::geometry::analyze_geometry(
+        &unspawnable_cli(),
+        &rc_source(),
+        false,
+        false,
+        None,
+        Some(&check),
+        None,
+    )
+    .await;
+    assert!(
+        r.is_error == Some(true),
+        "analyze_geometry with invalid check id should error"
+    );
+    let text = result_text(&r);
+    assert!(text.contains("bogus-id"), "error should name the bad id");
+    // The decisive assertion: validation ran *before* any spawn attempt. If the
+    // allowlist check were removed, this unspawnable binary would produce a
+    // `Spawn` error naming the path instead of an `InvalidArgument`.
+    assert!(
+        !text.contains("failed to run aelm binary"),
+        "the CLI must not be spawned for an invalid check id, got: {text}"
+    );
+}
+
+#[tokio::test]
+async fn test_analyze_geometry_invalid_severity_errors_without_invoking_cli() {
+    let r = tools::geometry::analyze_geometry(
+        &unspawnable_cli(),
+        &rc_source(),
+        false,
+        false,
+        Some("bogus"),
+        None,
+        None,
+    )
+    .await;
+    assert!(
+        r.is_error == Some(true),
+        "analyze_geometry with invalid severity should error"
+    );
+    let text = result_text(&r);
+    assert!(text.contains("bogus"), "error should name the bad severity");
+    assert!(
+        !text.contains("failed to run aelm binary"),
+        "the CLI must not be spawned for an invalid severity, got: {text}"
+    );
+}
+
+/// Guards the inverse of the two tests above: a *valid* argument set really
+/// does reach the spawn stage. Without this, the "no spawn" assertions could
+/// pass vacuously if `analyze_geometry` never spawned the CLI at all.
+#[tokio::test]
+async fn test_analyze_geometry_valid_args_do_reach_the_cli() {
+    let check = vec!["grid-alignment".to_string()];
+    let r = tools::geometry::analyze_geometry(
+        &unspawnable_cli(),
+        &rc_source(),
+        false,
+        false,
+        Some("warning"),
+        Some(&check),
+        None,
+    )
+    .await;
+    assert!(r.is_error == Some(true), "unspawnable binary should error");
+    let text = result_text(&r);
+    assert!(
+        text.contains("failed to run aelm binary"),
+        "valid args must pass validation and attempt a spawn, got: {text}"
+    );
+}
+
+#[tokio::test]
+async fn test_analyze_geometry_valid_module_succeeds() {
+    let r = tools::geometry::analyze_geometry(
+        &cli(),
+        &rc_source(),
+        false,
+        false,
+        None,
+        None,
+        Some("RcFilter"),
+    )
+    .await;
+    assert!(
+        is_success(&r),
+        "analyze_geometry with a real module should succeed"
+    );
+    let text = result_text(&r);
+    let v: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+    assert!(v["data"]["findings"].is_array());
+}
+
+/// `module` is forwarded to the CLI unvalidated, unlike `check`/`severity`.
+/// That is only safe because the CLI *rejects* an unknown module (exit 1,
+/// empty stdout) rather than silently emitting an empty-but-healthy report —
+/// verified against the real binary, which also names the available modules.
+/// If the CLI ever regressed to a silent fallback, this test fails and the
+/// tool would need its own module allowlist.
+#[tokio::test]
+async fn test_analyze_geometry_unknown_module_errors_rather_than_silently_empty() {
+    let r = tools::geometry::analyze_geometry(
+        &cli(),
+        &rc_source(),
+        false,
+        false,
+        None,
+        None,
+        Some("NoSuchModule"),
+    )
+    .await;
+    assert!(
+        r.is_error == Some(true),
+        "an unknown module must surface as an error, not an empty healthy-looking report"
+    );
+    let text = result_text(&r);
+    assert!(
+        !text.contains("\"findings\""),
+        "no report envelope should be produced for an unknown module: {text}"
+    );
+    assert!(
+        text.contains("NoSuchModule"),
+        "error should name the offending module: {text}"
+    );
+}
+
+// ── skill documentation ────────────────────────────────────────────────────
+
+/// Extract the `arguments` object of every `analyze_geometry` tool-call example
+/// embedded as a fenced JSON block in the skill, so the tests below exercise
+/// what the document literally tells an MCP client to send.
+fn skill_tool_call_examples() -> Vec<serde_json::Value> {
+    let skill = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/plugin/skills/aelm-geometry-debug/SKILL.md"
+    ))
+    .expect("SKILL.md should exist");
+
+    let mut out = Vec::new();
+    // Blocks are fenced as ```json ... ```; take each and keep the ones that
+    // are analyze_geometry tool calls.
+    for block in skill.split("```json").skip(1) {
+        let Some(body) = block.split("```").next() else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(body.trim()) else {
+            continue; // response samples etc. are not tool calls
+        };
+        if v.get("tool").and_then(serde_json::Value::as_str) == Some("analyze_geometry") {
+            out.push(v["arguments"].clone());
+        }
+    }
+    out
+}
+
+/// The skill is a teaching document for an MCP client that has no shell. Every
+/// `source` it shows must actually parse, or an AI copying the example gets a
+/// tool error and starts debugging its own syntax instead of the circuit.
+/// (Regression guard: both examples once omitted the mandatory
+/// `# aelm-version:` header and failed with `E_VERSION_001`.)
+#[tokio::test]
+async fn test_skill_tool_call_examples_are_accepted_by_the_real_cli() {
+    let examples = skill_tool_call_examples();
+    assert!(
+        examples.len() >= 2,
+        "expected the skill to carry tool-call examples, found {}",
+        examples.len()
+    );
+
+    for (i, args) in examples.iter().enumerate() {
+        let source = args["source"].as_str().expect("example needs a source");
+        let raw = args["raw"].as_bool().unwrap_or(false);
+        let findings_only = args["findings_only"].as_bool().unwrap_or(false);
+        let severity = args["severity"].as_str();
+        let module = args["module"].as_str();
+        // A non-string element means the skill's example is malformed; fail
+        // loudly rather than coercing it to "" and testing something the doc
+        // never said.
+        let check: Option<Vec<String>> = args["check"].as_array().map(|a| {
+            a.iter()
+                .map(|v| {
+                    v.as_str()
+                        .expect("check ids in a skill example must be strings")
+                        .to_string()
+                })
+                .collect()
+        });
+
+        let r = tools::geometry::analyze_geometry(
+            &cli(),
+            source,
+            raw,
+            findings_only,
+            severity,
+            check.as_deref(),
+            module,
+        )
+        .await;
+        assert!(
+            is_success(&r),
+            "SKILL.md tool-call example #{} must succeed against the real CLI, got: {}",
+            i + 1,
+            result_text(&r)
+        );
+    }
+}
+
+/// The skill's worked example narrates specific findings. If the checkers ever
+/// change what they emit for that source, the prose silently becomes fiction —
+/// so assert the narration instead of trusting it.
+#[tokio::test]
+async fn test_skill_worked_example_emits_the_findings_it_describes() {
+    let args = skill_tool_call_examples()
+        .into_iter()
+        .find(|a| a["findings_only"].as_bool() == Some(true))
+        .expect("the skill should carry a findings_only worked example");
+    let source = args["source"].as_str().expect("source");
+
+    let r = tools::geometry::analyze_geometry(&cli(), source, false, true, None, None, None).await;
+    assert!(is_success(&r), "worked example should succeed");
+    let v: serde_json::Value = serde_json::from_str(&result_text(&r)).expect("valid JSON");
+
+    let findings = v["data"]["findings"].as_array().expect("findings array");
+    let ids: Vec<&str> = findings
+        .iter()
+        .filter_map(|f| f["check_id"].as_str())
+        .collect();
+
+    assert!(
+        ids.contains(&"grid-alignment"),
+        "the skill narrates a grid-alignment finding: {ids:?}"
+    );
+    assert!(
+        ids.contains(&"drc-geometry-crossref"),
+        "the skill narrates a drc-geometry-crossref finding: {ids:?}"
+    );
+    // The skill explicitly teaches that text-interference does NOT fire for
+    // line-drawn symbols like `resistor` — only for symbols drawing a Rect body.
+    assert!(
+        !ids.contains(&"text-interference"),
+        "the skill states text-interference does not fire here: {ids:?}"
+    );
+    assert!(
+        v["data"]["interactive_items"]
+            .as_array()
+            .expect("interactive_items")
+            .is_empty(),
+        "findings_only must empty interactive_items"
+    );
+
+    // `owner_id` semantics differ per checker; the skill documents this in a
+    // table and an AI acts on it. Pin the two ends of that contract.
+    for f in findings {
+        let owners: Vec<&str> = f["involved"]
+            .as_array()
+            .expect("involved")
+            .iter()
+            .filter_map(|i| i["owner_id"].as_str())
+            .collect();
+        match f["check_id"].as_str() {
+            Some("grid-alignment") => assert!(
+                owners.iter().all(|o| o.is_empty()),
+                "skill: grid-alignment owner_id is the empty string, got {owners:?}"
+            ),
+            Some("drc-geometry-crossref") => assert!(
+                owners.iter().all(|o| !o.is_empty()),
+                "skill: drc-geometry-crossref owner_id is an instance name, got {owners:?}"
+            ),
+            _ => {}
+        }
+    }
+}
+
 // ── edit ───────────────────────────────────────────────────────────────────
 
 #[tokio::test]
