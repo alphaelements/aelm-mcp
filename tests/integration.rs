@@ -660,6 +660,92 @@ async fn test_skill_worked_example_emits_the_findings_it_describes() {
     }
 }
 
+// ── plugin manifests ───────────────────────────────────────────────────────
+
+fn read_manifest(relative_path: &str) -> serde_json::Value {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(relative_path);
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{} should be readable: {e}", path.display()));
+    serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("{} should be valid JSON: {e}", path.display()))
+}
+
+/// `Cargo.toml` is the single source of truth for the crate version, but the
+/// two plugin manifests restate it by hand. Releases here bump `Cargo.toml`
+/// only (see `chore(release):` commits), so without this test a release would
+/// silently ship a plugin pinned to the previous version — installing a
+/// `0.6.0` plugin whose `aelm-mcp --version` says `0.7.0`, against a project
+/// that requires the CLI and server to move in lockstep.
+#[test]
+fn test_plugin_manifest_versions_match_cargo_toml() {
+    let cargo_version = env!("CARGO_PKG_VERSION");
+
+    let plugin = read_manifest("plugin/.claude-plugin/plugin.json");
+    assert_eq!(
+        plugin["version"].as_str(),
+        Some(cargo_version),
+        "plugin/.claude-plugin/plugin.json version must track Cargo.toml ({cargo_version})"
+    );
+
+    let marketplace = read_manifest(".claude-plugin/marketplace.json");
+    let entry = marketplace["plugins"]
+        .as_array()
+        .expect("marketplace plugins array")
+        .iter()
+        .find(|p| p["name"].as_str() == Some("aelm-mcp"))
+        .expect("marketplace should list the aelm-mcp plugin");
+    assert_eq!(
+        entry["version"].as_str(),
+        Some(cargo_version),
+        ".claude-plugin/marketplace.json version must track Cargo.toml ({cargo_version})"
+    );
+}
+
+/// The manifest tells Claude Code which executable to spawn. If the binary is
+/// ever renamed in `Cargo.toml`, the plugin would install cleanly and then
+/// fail to connect with no obvious cause.
+#[test]
+fn test_plugin_manifest_spawns_the_binary_this_crate_builds() {
+    let plugin = read_manifest("plugin/.claude-plugin/plugin.json");
+    let servers = plugin["mcpServers"]
+        .as_object()
+        .expect("plugin.json declares mcpServers");
+    let server = servers
+        .get("aelm")
+        .expect("plugin.json declares the `aelm` MCP server");
+
+    assert_eq!(server["command"].as_str(), Some("aelm-mcp"));
+    assert_eq!(server["type"].as_str(), Some("stdio"));
+    assert_eq!(
+        server["args"].as_array().map(Vec::len),
+        Some(0),
+        "the plugin must start the server with no arguments, so every flag keeps its default"
+    );
+}
+
+/// Every skill the plugin advertises must exist on disk, or the install
+/// deploys a broken plugin.
+#[test]
+fn test_plugin_ships_the_skills_it_documents() {
+    let skill = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("plugin/skills/aelm-geometry-debug/SKILL.md");
+    assert!(
+        skill.is_file(),
+        "the plugin's bundled skill must exist at {}",
+        skill.display()
+    );
+
+    let marketplace = read_manifest(".claude-plugin/marketplace.json");
+    assert_eq!(
+        marketplace["plugins"]
+            .as_array()
+            .expect("plugins array")
+            .len(),
+        1,
+        "marketplace lists exactly the one plugin this repo ships"
+    );
+}
+
 // ── edit ───────────────────────────────────────────────────────────────────
 
 #[tokio::test]

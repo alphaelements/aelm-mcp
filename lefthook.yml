@@ -9,6 +9,17 @@
 pre-commit:
   parallel: false
   commands:
+    # Deliberately un-globbed. A `chore(release):` commit bumps Cargo.toml (and
+    # Cargo.lock) and touches no `.rs` file, so every `glob: "*.rs"` command
+    # below — including `test`, which carries the same assertion — is skipped.
+    # Without this check a release would ship a plugin manifest pinned to the
+    # previous version.
+    plugin-version-sync:
+      run: |
+        if [ ! -f scripts/sync-plugin-version.sh ]; then exit 0; fi
+        ./scripts/sync-plugin-version.sh --check
+      fail_text: "Plugin/marketplace manifest versions are out of sync with Cargo.toml. Run ./scripts/sync-plugin-version.sh"
+
     fmt-check:
       glob: "*.rs"
       run: |
@@ -80,6 +91,12 @@ pre-commit:
 pre-push:
   parallel: false
   commands:
+    plugin-version-sync:
+      run: |
+        if [ ! -f scripts/sync-plugin-version.sh ]; then exit 0; fi
+        ./scripts/sync-plugin-version.sh --check
+      fail_text: "Plugin/marketplace manifest versions are out of sync with Cargo.toml. Run ./scripts/sync-plugin-version.sh"
+
     full-test:
       run: |
         if [ ! -f Cargo.toml ]; then echo "No Cargo.toml yet, skipping tests."; exit 0; fi
