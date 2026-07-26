@@ -168,6 +168,27 @@ instances {
 }
 ```
 
+### Pin Aliasing (per-instance pin rename)
+
+Give generic pin names meaningful aliases at the instance level.
+Both the alias and the canonical name work in `connections {}`, DRC, and rendered labels.
+
+```aelm
+instances {
+    // Syntax: pins: { canonical_name: alias, ... }
+    J_USB: Connector4 pins: { pin_1: VBUS, pin_2: DM, pin_3: DP, pin_4: GND }
+}
+connections {
+    J_USB.VBUS -> V_5V.pin     // alias works
+    J_USB.pin_1 -> V_5V.pin   // canonical also works (same pin)
+}
+```
+
+Use pin aliasing for:
+- **Connectors** (always — `pin_1` is meaningless without context)
+- **Generic passives** when the circuit context gives them a role
+- **Multi-unit ICs** where unit names aren't descriptive enough
+
 ### connections Block
 
 Define connections between pins.
@@ -385,6 +406,29 @@ See the public wiki page [Custom Symbol Authoring](https://github.com/alphaeleme
 ---
 
 ## §6 Standard Library Catalog
+
+### Pin Naming Conventions
+
+Stdlib parts follow domain-standard pin naming. Use `get_part_info` to check exact names.
+
+| Category | Pin Names | Parts |
+|---|---|---|
+| 2-terminal passive | `p1`, `p2` | Resistor, Capacitor, Inductor, Fuse, FerriteBead |
+| Polarised passive | `p1`(+), `p2`(-) | CapacitorP; Battery uses `plus`/`minus` |
+| Diode-family | `a`(anode), `k`(cathode) | Diode, LED, Zener, Schottky, TVS |
+| BJT | `b`, `c`, `e` | NPN, PNP |
+| MOSFET | `g`, `d`, `s` | NMOS, PMOS |
+| Connector | `pin_1`, `pin_2`, ... `pin_N` | Connector1–Connector12, Connector2x4–2x10 |
+| Op-amp | `inp`, `inm`, `out`, `vcc`, `vee` | OpAmp, OpAmpSignal, OpAmpPower |
+| Regulator | `vin`, `gnd`, `vout` | Regulator3Pin |
+| Power/GND flag | `pin` | PWR, PWRArrow, GND, GNDTriangle, etc. |
+| MCU / IC | Descriptive (datasheet) | RP2350A (`gp0`..`gp29`, `usb_dp`, etc.) |
+| Potentiometer | `p1`, `p2`, `wiper` | Potentiometer |
+| Transformer | `pri1`, `pri2`, `sec1`, `sec2` | Transformer |
+| Crystal | `p1`, `p2` | Crystal |
+
+**Tip**: For connectors, use per-instance pin aliasing to give meaningful names:
+`J1: Connector4 pins: { pin_1: VBUS, pin_2: DM, pin_3: DP, pin_4: GND }`
 
 ### passive.alib
 

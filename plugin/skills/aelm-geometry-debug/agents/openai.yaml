@@ -1,0 +1,12 @@
+interface:
+  display_name: "Aelm Geometry Debug"
+  short_description: "Machine-check rendering and interactive invariants using analyze_geometry"
+  default_prompt: "Use $aelm-geometry-debug to verify circuit geometry invariants"
+
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "aelm"
+      description: "Aelm MCP server for circuit design and analysis"
+      transport: "stdio"
+      command: "aelm-mcp"

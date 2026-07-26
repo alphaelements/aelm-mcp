@@ -72,7 +72,7 @@ def sync(path):
             f.writelines(lines)
 
 
-for path in ("plugin/.claude-plugin/plugin.json", ".claude-plugin/marketplace.json"):
+for path in ("plugin/plugin.json", "plugin/.claude-plugin/plugin.json", ".claude-plugin/marketplace.json"):
     sync(path)
 
 if not mismatches:

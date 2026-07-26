@@ -1,0 +1,12 @@
+interface:
+  display_name: "Gap Reporter"
+  short_description: "Report friction points and missing features found during circuit design"
+  default_prompt: "Use $gap-reporter to document a tool limitation or missing feature"
+
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "aelm"
+      description: "Aelm MCP server for circuit design and analysis"
+      transport: "stdio"
+      command: "aelm-mcp"

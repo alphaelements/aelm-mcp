@@ -1,0 +1,12 @@
+interface:
+  display_name: "Circuit Design"
+  short_description: "Design electronic circuits from requirements using the aelm DSL"
+  default_prompt: "Use $circuit-design to design a circuit from requirements"
+
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "aelm"
+      description: "Aelm MCP server for circuit design and analysis"
+      transport: "stdio"
+      command: "aelm-mcp"
