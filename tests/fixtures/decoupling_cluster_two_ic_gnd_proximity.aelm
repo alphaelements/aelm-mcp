@@ -1,0 +1,74 @@
+# aelm-version: 0.7.0
+// Two ICs (U1, U2), each independently decoupled on GND via its own
+// bypass capacitor (mirrors §14.1's own worked example: "(U1, VCC_3V3) の
+// タップが U2 の VCCピンを誤って拾う…事故が起こり得る" — the exact
+// cross-cluster contamination scenario, reproduced for two SIBLING
+// suggestions proposed in the SAME `detect_from_json` run rather than one
+// proposal vs. a pre-existing file tap).
+//
+// `check_cluster_separation` MUST evaluate each new cluster's candidate tap
+// against every OTHER candidate tap already accepted in this same run, not
+// just against taps already present in the parsed file (rework round 2
+// BLOCKER, `design_index.rs:62-70`) — §14.1 defines "他ピン側" over 設計
+//全体に存在する taps, and states the separation guarantee is enforced at
+// 提案生成時, not deferred to DRC time.
+//
+// U1.gnd@(62,60) and U2.gnd@(78,60) are 16 grid units apart. With the
+// default `tap_offset=10.0`, U1's GND cluster tap (`cluster_tap_U1_GND`)
+// lands at (72,60), bind_radius 12 (manhattan(72,60 / 62,60)=10 + margin
+// 2). `manhattan(cluster_tap_U1_GND, U2.gnd) = 6 <= 12`, and U2.gnd's own
+// candidate tap (`cluster_tap_U2_GND` at (88,60), distance 10) is strictly
+// FARTHER than U1's tap (distance 6) — so U1's tap is the real winner for
+// U2.gnd under the §14.1 decision procedure. If U2's own separation check
+// only looks at pre-existing file taps (empty here) and not at U1's
+// sibling-proposed tap from the SAME suggestion run, U2's cluster reports
+// `separation_ok = true` independently of U1's — and materializing both
+// suggestions literally binds U2.gnd through U1's tap with zero DRC
+// errors (mirrors the reviewer's `mcu.aelm`-style two-IC repro).
+part MiniIc {
+    pins {
+        vcc: power @1
+        gnd: ground @2
+    }
+    symbol: ic(left: 1, right: 1)
+}
+
+part Capacitor {
+    pins {
+        p1: passive @1
+        p2: passive @2
+    }
+    symbol: capacitor
+}
+
+module M {
+    nets {
+        VCC_3V3: power  { symbol: power_flag }
+        GND: ground     { symbol: gnd_flag }
+    }
+    instances {
+        U1: MiniIc place: (60, 60)
+        CG1: Capacitor(value: 100n) place: (48, 66)
+        G_CG1: net GND place: (44, 70)
+        V_U1: net VCC_3V3 place: (44, 54)
+
+        U2: MiniIc place: (76, 60)
+        CG2: Capacitor(value: 100n) place: (64, 66)
+        G_CG2: net GND place: (60, 70)
+        V_U2: net VCC_3V3 place: (60, 54)
+    }
+    connections {
+        G_CG1.pin -> CG1.p1
+        CG1.p1 -> U1.gnd
+        // U1.vcc wired straight to a tap (no capacitor) — exercises
+        // `find_complementary_net`'s structural fallback path, same shape
+        // as `mcu.aelm`'s `U1.gnd_N` pattern, so a bypass cap is
+        // synthesized for the GND cluster with VCC_3V3 as its
+        // complementary leg.
+        V_U1.pin -> U1.vcc
+
+        G_CG2.pin -> CG2.p1
+        CG2.p1 -> U2.gnd
+        V_U2.pin -> U2.vcc
+    }
+}

@@ -1,0 +1,62 @@
+# aelm-version: 0.7.0
+// Two ICs (U1, U2) both decoupled on VCC_3V3 via a bypass capacitor that
+// also decouples GND (`C1`/`C2`, mirroring §14.3's worked example). U1's
+// bypass cap drives `find_decoupling_pins` to detect BOTH U1.vcc and
+// U1.gnd, forming a merged VCC_3V3/GND cluster (§14.3 MUST both-legs). U2's
+// `gnd` pin is deliberately left UNCONNECTED (no `connections{}` entry) —
+// this is what makes it eligible as a §14.1 "他ピン側" bind candidate at
+// all: a pin that already has an explicit `connections{}` wire (like a
+// decoupling-detected pin) is excluded from the candidate pool by branch
+// (b) (`already_connected`), so it could never collide with another
+// cluster's tap. `U2.gnd` being open is spaced (`tap_offset: 15.0`, set by
+// the test) so that U1's GND cluster tap (`GU1`, placed 15 right of
+// U1.gnd@(62,60) = 77) lands CLOSER to U2.gnd@(88,60) (distance 11) than
+// U2.gnd is to its own IC body (irrelevant here — U2.gnd has no cluster of
+// its own to compete with, so U1's GND cluster simply "engulfs" it) —
+// exercising the §14.1 "他ピン側" separation failure and the §14.3(b)
+// fallback it triggers. See `aelm-mcp/tests/integration.rs`'s
+// `test_suggest_placement_separation_fallback_wires_ic_pin_directly` (t53.4
+// rework round 2: reproduces the mutation-tested BLOCKER where no fixture
+// exercised a real `check_cluster_separation` failure end-to-end).
+part MiniIc {
+    pins {
+        vcc: power @1
+        gnd: ground @2
+    }
+    symbol: ic(left: 1, right: 1)
+}
+
+part Capacitor {
+    pins {
+        p1: passive @1
+        p2: passive @2
+    }
+    symbol: capacitor
+}
+
+module M {
+    nets {
+        VCC_3V3: power  { symbol: power_flag }
+        GND: ground     { symbol: gnd_flag }
+    }
+    instances {
+        U1: MiniIc place: (60, 60)
+        C1: Capacitor(value: 100n) place: (48, 54)
+        V_C1: net VCC_3V3 place: (44, 54)
+        G_C1: net GND place: (44, 58)
+
+        U2: MiniIc place: (86, 60)
+        C2: Capacitor(value: 100n) place: (98, 54)
+        V_C2: net VCC_3V3 place: (102, 54)
+    }
+    connections {
+        V_C1.pin -> C1.p1
+        C1.p1 -> U1.vcc
+        C1.p2 -> G_C1.pin
+        C1.p2 -> U1.gnd
+
+        V_C2.pin -> C2.p1
+        C2.p1 -> U2.vcc
+        // U2.gnd intentionally left unconnected (see header comment).
+    }
+}

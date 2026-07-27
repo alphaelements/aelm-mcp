@@ -57,6 +57,25 @@ pub struct RenderPngArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SuggestPlacementArgs {
+    /// Aelm circuit source (`.aelm` text).
+    pub source: String,
+    /// Decoupling cluster: distance (grid units) from the target IC's edge
+    /// to the capacitor row (default 6.0, BD-Layout.md §14.2
+    /// `DEFAULT_CLUSTER_OFFSET`).
+    #[serde(default)]
+    pub cluster_offset: Option<f64>,
+    /// Decoupling cluster: pitch (grid units) between adjacent capacitors
+    /// in the row (default 3.0, §14.2 `DEFAULT_CLUSTER_PITCH`).
+    #[serde(default)]
+    pub cluster_pitch: Option<f64>,
+    /// Decoupling cluster: distance (grid units) from the target IC pin to
+    /// the shared `bind` tap (default 10.0, §14.2 `DEFAULT_TAP_OFFSET`).
+    #[serde(default)]
+    pub tap_offset: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct NameArgs {
     /// The part / symbol / example name.
     pub name: String,
@@ -516,9 +535,22 @@ impl AelmMcpServer {
         tools::advanced::preview_style(&self.cli, &a.source, a.theme.as_deref()).await
     }
 
-    #[tool(description = "Suggest placement: list instances missing an explicit place: hint.")]
-    async fn suggest_placement(&self, Parameters(a): Parameters<SourceArgs>) -> CallToolResult {
-        tools::advanced::suggest_placement(&self.cli, &a.source).await
+    #[tool(
+        description = "Suggest placement: list instances missing an explicit place: hint, and \
+                        propose decoupling-capacitor cluster layouts (BD-Layout.md §14)."
+    )]
+    async fn suggest_placement(
+        &self,
+        Parameters(a): Parameters<SuggestPlacementArgs>,
+    ) -> CallToolResult {
+        tools::advanced::suggest_placement(
+            &self.cli,
+            &a.source,
+            a.cluster_offset,
+            a.cluster_pitch,
+            a.tap_offset,
+        )
+        .await
     }
 
     #[tool(

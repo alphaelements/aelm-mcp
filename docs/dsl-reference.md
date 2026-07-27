@@ -486,6 +486,95 @@ U1: LM358 {
 - **1 grid unit**: 2.54mm (0.1 inch)
 - **Coordinate values**: Integers (grid units)
 
+### Decoupling Capacitor Clusters (`suggest_placement` tool)
+
+The `suggest_placement` MCP tool detects power/ground IC pins already wired
+to a bypass capacitor and returns a `decoupling_cluster_suggestions` array
+proposing a compact cluster layout (one row of capacitors + one shared
+`bind` tap per net, instead of one tap per capacitor). This uses only
+existing DSL constructs — `place:` and `net NAME bind(radius: N)` — no new
+keyword or syntax is introduced:
+
+```aelm
+CU1_1: Capacitor(value: 100n) place: (52, 57)
+CU1_2: Capacitor(value: 100n) place: (52, 60)
+CU1_3: Capacitor(value: 100n) place: (52, 63)
+
+VU1: net VCC_3V3 bind(radius: 13) place: (48, 60)   // shared tap for all 3 caps
+GU1: net GND     bind(radius: 13) place: (72, 60)
+
+connections {
+    CU1_1.p1 -> VU1.pin   CU1_1.p2 -> GU1.pin
+    CU1_2.p1 -> VU1.pin   CU1_2.p2 -> GU1.pin
+    CU1_3.p1 -> VU1.pin   CU1_3.p2 -> GU1.pin
+    // U1.vcc / U1.gnd are NOT written here — `bind` resolves them
+}
+```
+
+`suggest_placement` accepts optional `cluster_offset` / `cluster_pitch` /
+`tap_offset` arguments (grid units) to tune the layout; omitted values fall
+back to 6.0 / 3.0 / 10.0 respectively.
+
+Every `decoupling_cluster_suggestions` entry pairs BOTH nets of the bypass
+capacitor (power and ground): `shared_taps` carries an entry for each net
+whose separation check held, and `cap_to_tap_connections` always includes
+both `.p1` and `.p2` legs for every synthesized cap — a capacitor pin is
+`passive`-typed and therefore type-compatible with either supply net, so a
+single unwired leg would fall into `bind`'s untyped candidate pool and could
+be silently captured by whichever tap is nearest (a power-to-GND short with
+zero errors/warnings). Apply the suggested wiring for both legs; never drop
+one.
+
+**`superseded_instances`: apply this as a REPLACEMENT, not an addition.**
+Each entry's `superseded_instances` array names existing `instances{}`
+entries (the manually-wired capacitor the pin already had, and/or its
+dedicated net tap) that the suggestion's `shared_taps`/
+`cap_to_tap_connections` replace. Applying the suggestion means: **delete**
+every name in `superseded_instances` — its `instances{}` declaration AND
+every `connections{}` line mentioning it — **before** adding the suggested
+instances/connections. Applying the addition alone (without deleting the
+superseded wiring) leaves the IC pin `already_connected` to the old
+capacitor, which starves the new shared tap of any candidate pin
+(`W_BIND_EMPTY`) — the suggestion becomes a proposal that can never actually
+bind. `superseded_instances` is empty for a leg whose separation check
+failed and fell back to §14.3(b) explicit wiring (nothing to replace) or
+whose complementary net could not be resolved at all (no capacitor
+proposed).
+
+**A pin already wired straight to an existing tap keeps that tap.** When a
+leg's target pin already has a direct `net <NAME> place: ...` (or `bind`)
+tap and no capacitor in between, the suggestion reuses that EXACT tap by
+name in `cap_to_tap_connections` rather than proposing a second,
+differently-named one — a plain (non-`bind`) tap has no radius/geometry to
+report, so it does **not** get a `shared_taps` entry even though the leg is
+still wired. Do not expect every net referenced in `cap_to_tap_connections`
+to also appear in `shared_taps`.
+
+**Across-suggestion invariants**: when `decoupling_cluster_suggestions`
+returns more than one entry (multiple ICs, or one IC with multiple power
+rails), the whole array — not just each entry in isolation — is safe to
+apply as-is:
+
+- **Cross-cluster separation**: each candidate tap's `bind_radius` is
+  checked against every *other* proposed tap in the same response, not just
+  taps already present in the circuit. A tap that would win a different
+  cluster's target pin is never proposed as a `shared_taps` entry — instead
+  that leg falls back to an explicit `cap.pN -> IC.pin` (or `cap.pN ->
+  existing_tap.pin`) wire (no `shared_taps` entry for that net on that
+  cluster).
+- **Cross-net ambiguity**: a candidate tap is also checked against every
+  OTHER net's proposed/existing taps, not just its own net's. A pin whose
+  candidate tap set would span more than one net (`E_BIND_001` if
+  materialized) never gets a `shared_taps` entry either — same §14.3(b)
+  fallback applies.
+- **Shared complementary tap**: if one IC has multiple power nets (e.g.
+  `VCC_3V3` and `DVDD_CORE`), each net gets its own cluster suggestion (its
+  own cap row, never overlapping), but they may reuse the SAME ground tap
+  name/position across suggestions — apply it once, not once per
+  suggestion that references it.
+
+Full design rationale: `wiki/Specification/BD-Layout.md` §14.
+
 ---
 
 ## §5.5 Custom Symbols (`symbol {}` block)
