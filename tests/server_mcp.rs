@@ -123,6 +123,10 @@ async fn test_mcp_tools_list() {
         "should have 30+ tools, got {}",
         tools.len()
     );
+    assert!(
+        tools.iter().any(|t| t.name == "analyze_geometry"),
+        "analyze_geometry should be registered in tools/list"
+    );
     client.cancel().await.expect("cancel");
 }
 
@@ -361,6 +365,26 @@ async fn test_mcp_call_analyze_project() {
         .await
         .expect("call_tool analyze_project");
     assert_eq!(result.is_error, Some(false));
+    client.cancel().await.expect("cancel");
+}
+
+#[tokio::test]
+async fn test_mcp_call_analyze_geometry() {
+    let (client, _server) = setup().await;
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("analyze_geometry").with_arguments(
+                serde_json::json!({ "source": rc_source() })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool analyze_geometry");
+    assert_eq!(result.is_error, Some(false));
+    let text = tool_text(&result);
+    assert!(text.contains("\"findings\""));
     client.cancel().await.expect("cancel");
 }
 

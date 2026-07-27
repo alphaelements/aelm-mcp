@@ -1,0 +1,12 @@
+interface:
+  display_name: "Circuit Review"
+  short_description: "Review an aelm circuit for correctness, best practices, and visual quality"
+  default_prompt: "Use $circuit-review to review a circuit design"
+
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "aelm"
+      description: "Aelm MCP server for circuit design and analysis"
+      transport: "stdio"
+      command: "aelm-mcp"

@@ -165,6 +165,35 @@ aelm layout circuit.aelm | jq '.layout.components[] | {name: .instance_name, pos
 aelm layout circuit.aelm --module MyModule | jq '.routing.wires | length'
 ```
 
+### §3.7 analyze geometry — Geometry Debug Dump
+
+```
+aelm analyze geometry [OPTIONS] [INPUT]
+```
+
+| Argument/Flag | Type | Default | Description |
+|----------|------|---------|-------------|
+| `INPUT` | path | (required unless `--stdin`) | Input `.aelm` file |
+| `--stdin` | flag | false | Read source from stdin instead of a file |
+| `-m`, `--module <MODULE>` | string | first module | Restrict analysis to a single module by name |
+| `--raw` | flag | false | Include the raw geometry dump (shapes/texts/pins). Omitted by default; ~3.3x payload |
+| `--findings-only` | flag | false | Drop `interactive_items` for a lean, findings-first payload. Independent of `--raw`/`--severity` |
+| `--severity <SEVERITY>` | enum | `warning` | Minimum severity threshold for findings. Possible values: `hint`, `info`, `warning`, `error` |
+| `--check <CHECK>` | string | (all checkers) | Restrict findings to specific checker(s) by `check_id`, comma-separated |
+
+**Valid `check_id` values** (7 total): `grid-alignment`, `text-interference`, `line-interference`, `bbox-consistency`, `place-centre-consistency`, `hit-test-padding`, `drc-geometry-crossref`
+
+**Output**: post-render geometry debug dump — raw shapes, `InteractiveItem` projection, and automated Findings.
+
+**Examples**:
+```bash
+aelm analyze geometry circuit.aelm --json
+aelm analyze geometry circuit.aelm --json --module MyModule
+aelm analyze geometry circuit.aelm --json --findings-only --severity error
+aelm analyze geometry circuit.aelm --json --raw --check grid-alignment,text-interference
+cat circuit.aelm | aelm analyze geometry --stdin --json
+```
+
 ---
 
 ## §4 Global Options

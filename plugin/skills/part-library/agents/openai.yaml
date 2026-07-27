@@ -1,0 +1,12 @@
+interface:
+  display_name: "Part Library"
+  short_description: "Create and manage custom aelm part libraries from datasheets"
+  default_prompt: "Use $part-library to create a custom part definition"
+
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "aelm"
+      description: "Aelm MCP server for circuit design and analysis"
+      transport: "stdio"
+      command: "aelm-mcp"

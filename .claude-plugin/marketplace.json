@@ -1,0 +1,19 @@
+{
+  "name": "aelm-mcp-marketplace",
+  "owner": {
+    "name": "AlphaElements",
+    "email": "support@alphaelements.co.jp",
+    "url": "https://github.com/alphaelements"
+  },
+  "description": "Aelm MCP — AI-accessible text-based circuit design",
+  "plugins": [
+    {
+      "name": "aelm-mcp",
+      "source": "./plugin",
+      "description": "MCP server + skills for designing, rendering, and debugging Aelm circuit diagrams",
+      "version": "0.7.0",
+      "category": "development",
+      "keywords": ["mcp", "eda", "circuit", "cad", "ai", "aelm"]
+    }
+  ]
+}

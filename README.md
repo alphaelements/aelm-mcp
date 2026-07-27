@@ -75,7 +75,23 @@ Both commands should report the same version (e.g. `0.5.0`).
 
 ## Configure
 
-### Claude Code (CLI / IDE extension)
+### Claude Code plugin (recommended)
+
+Installing the plugin registers the MCP server and deploys the bundled skills
+in one step. It does **not** install the binaries — do steps 1 and 2 above
+first.
+
+```
+/plugin marketplace add alphaelements/aelm-mcp
+/plugin install aelm-mcp@aelm-mcp-marketplace
+```
+
+The plugin starts `aelm-mcp` with no arguments, so `aelm` is resolved from
+your `PATH` and the current directory is used for relative `use` imports. To
+pass `--aelm-path`, `--library-dir`, or `--working-dir`, register the server
+manually instead (below).
+
+### Claude Code manual setup (CLI / IDE extension)
 
 ```bash
 claude mcp add aelm -- aelm-mcp --working-dir /path/to/your/project
@@ -138,14 +154,14 @@ You should see a JSON response with `"serverInfo"` and `"capabilities"`.
 
 ## Capabilities
 
-### Tools (34)
+### Tools (35)
 
 | Category | Tools |
 |---|---|
 | **Parse & validate** | `parse`, `validate`, `format` |
 | **Render** | `render_svg`, `render_png`, `render_symbol`, `render_batch`, `preview_style` |
 | **Library** | `list_parts`, `search_parts`, `get_part_info`, `list_symbols`, `get_symbol_info`, `list_examples`, `get_example`, `validate_library` |
-| **Analysis** | `analyze_project`, `extract_netlist`, `extract_bom`, `analyze_connectivity`, `extract_subcircuit`, `diff_circuits`, `find_similar_circuits` |
+| **Analysis** | `analyze_project`, `analyze_geometry`, `extract_netlist`, `extract_bom`, `analyze_connectivity`, `extract_subcircuit`, `diff_circuits`, `find_similar_circuits` |
 | **Edit** | `apply_move`, `apply_rotate`, `apply_mirror`, `apply_add_connection`, `apply_delete_connection` |
 | **Generate** | `scaffold_circuit`, `compile_svg_to_symbol`, `suggest_placement`, `suggest_circuit_pattern` |
 | **Reference** | `get_dsl_reference`, `evaluate_calc` |
@@ -172,6 +188,15 @@ You should see a JSON response with `"serverInfo"` and `"capabilities"`.
 | `learn_aelm` | Structured tutorial (beginner / intermediate / advanced) |
 | `explain_circuit` | Step-by-step explanation of how a circuit works |
 | `interactive_design` | Iterative render-validate-refine loop |
+
+### Skills (1)
+
+Bundled with the [plugin](#claude-code-plugin-recommended); not delivered by
+a manual `claude mcp add`.
+
+| Skill | Description |
+|---|---|
+| `aelm-geometry-debug` | Machine-check rendering/hit-test invariants via `analyze_geometry` instead of eyeballing a render |
 
 ## Known limitations
 

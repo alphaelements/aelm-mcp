@@ -168,6 +168,27 @@ instances {
 }
 ```
 
+### Pin Aliasing (per-instance pin rename)
+
+Give generic pin names meaningful aliases at the instance level.
+Both the alias and the canonical name work in `connections {}`, DRC, and rendered labels.
+
+```aelm
+instances {
+    // Syntax: pins: { canonical_name: alias, ... }
+    J_USB: Connector4 pins: { pin_1: VBUS, pin_2: DM, pin_3: DP, pin_4: GND }
+}
+connections {
+    J_USB.VBUS -> V_5V.pin     // alias works
+    J_USB.pin_1 -> V_5V.pin   // canonical also works (same pin)
+}
+```
+
+Use pin aliasing for:
+- **Connectors** (always — `pin_1` is meaningless without context)
+- **Generic passives** when the circuit context gives them a role
+- **Multi-unit ICs** where unit names aren't descriptive enough
+
 ### connections Block
 
 Define connections between pins.
@@ -180,6 +201,120 @@ connections {
     Q1.e -> GND               // Connection to ground
 }
 ```
+
+### nets Block (Named Nets & Net Taps)
+
+Declare a named net once and reuse it across many instances instead of
+wiring every pin pairwise in `connections {}`. Every net has an
+`electrical_type` (`power`, `ground`, `passive`, ...) and, optionally, a
+fixed rendering symbol.
+
+```aelm
+module M {
+    nets {
+        GND: ground { symbol: gnd_flag }
+        VCC: power { symbol: power_flag }
+    }
+    instances {
+        U1: Regulator3Pin place: (0, 0)
+        G1: net GND place: U1.gnd(2, 0)     // explicit tap instance
+    }
+    connections {
+        G1.pin -> U1.gnd
+        U1.vin -> VCC
+    }
+}
+```
+
+A net-tap instance (`<id>: net <NetName> ... place: ...`) draws a flag glyph
+(ground symbol, power symbol, etc.) at a specific grid position and exposes
+a single `pin` pin that participates in `connections {}` like any other
+instance pin. Multiple taps on the same net share one label.
+
+#### Per-tap body: `{ symbol: ..., label_offset: ... }`
+
+A net tap accepts an optional `{ ... }` body between the net name and
+`place:`/`bind` for per-instance overrides:
+
+```aelm
+module M {
+    nets {
+        GND: ground { symbol: gnd_flag }   // net-level default symbol
+    }
+    instances {
+        R1: Resistor place: (0, 0)
+        R2: Resistor place: (10, 0)
+        G1: net GND                          place: R1.p2(0, 3)   // inherits gnd_flag
+        G2: net GND { symbol: gnd_triangle }  place: R2.p2(0, 3)   // per-tap override
+        G3: net GND { label_offset: (1, -2) } place: R2.p2(4, 3)   // move the net label
+    }
+}
+```
+
+| Body entry | Meaning |
+|------------|---------|
+| `symbol: <template>` | Overrides the net's default glyph for this tap only (e.g. mix `gnd_flag` and `gnd_triangle` on the same `GND` net) |
+| `label_offset: (dx, dy)` | Moves this tap's net-name label by `(dx, dy)` grid units from its default position |
+
+#### `bind` — implicit supply auto-bind (v0.6.0+)
+
+Add the `bind` keyword to a net tap to skip writing an explicit
+`connections {}` entry for every nearby supply pin. At `check`/`fmt`/render
+time, the toolchain searches for same-net-type pins within the tap's search
+radius and synthesizes the wire automatically:
+
+```aelm
+module M {
+    nets {
+        GND: ground { symbol: gnd_flag }
+    }
+    instances {
+        U1: Regulator3Pin place: (0, 0)
+        G1: net GND bind              place: U1.gnd(2, 0)   // default radius (20 grid units)
+        G2: net GND bind(radius: 8)   place: U1.gnd(2, 4)    // explicit radius
+    }
+}
+```
+
+Syntax forms:
+
+| Form | Meaning |
+|------|---------|
+| `net NAME` | Explicit tap — no auto-bind, wire it yourself in `connections {}` |
+| `net NAME bind` | Auto-bind every same-net-type pin within the default search radius (20 grid units) |
+| `net NAME bind(radius: N)` | Auto-bind within a custom radius `N` (grid units) |
+
+Semantics:
+
+- **Compatibility**: a pin only binds to a net if its `electrical_type`
+  matches — `power`-typed nets accept `power` and `passive` pins,
+  `ground`-typed nets accept `ground` and `passive` pins. Untyped nets never
+  auto-bind (the net must declare `electrical_type` in `nets {}`).
+- **Resolve-at-save, not live**: bind is resolved when the file is checked,
+  formatted, or rendered — never silently re-resolved on every viewport
+  tick. `aelm fmt` persists the synthesized wires into `connections {}` with
+  a `// auto-bound` trailing comment so the result is stable and inspectable
+  in source control.
+- **Never overrides an explicit wire**: a pin that already has an explicit
+  `connections {}` entry is skipped, even if it also falls within a bind
+  tap's radius.
+- **Diagnostics**: each synthesized connection reports `I_BIND_001`
+  (informational — states which tap bound which pin, and the distance in
+  grid units). A pin within radius of **two or more taps on different
+  nets** is ambiguous and reports `E_BIND_001` instead of guessing; move the
+  taps further apart or narrow the radius to disambiguate. A `bind` tap that
+  ends up with **zero** synthesized connections (no compatible pin found
+  within its radius — almost always a placement mistake) reports
+  `W_BIND_EMPTY`.
+- **Provenance**: bind-synthesized connections carry
+  `ConnectionOrigin::AutoBind { tap_id, distance }` in the IR/JSON output
+  (`aelm parse --json`), distinguishing them from author-written
+  `connections {}` entries (`ConnectionOrigin::Explicit`).
+
+Use `bind` for supply nets (power/ground) on ICs with many pins where
+writing every explicit wire is repetitive; keep signal nets (`input`,
+`output`, `passive` logic pins) on explicit `connections {}` entries so
+data-flow wiring stays intentional and reviewable.
 
 ### Module Instantiation (Hierarchical Design)
 
@@ -386,6 +521,29 @@ See the public wiki page [Custom Symbol Authoring](https://github.com/alphaeleme
 
 ## §6 Standard Library Catalog
 
+### Pin Naming Conventions
+
+Stdlib parts follow domain-standard pin naming. Use `get_part_info` to check exact names.
+
+| Category | Pin Names | Parts |
+|---|---|---|
+| 2-terminal passive | `p1`, `p2` | Resistor, Capacitor, Inductor, Fuse, FerriteBead |
+| Polarised passive | `p1`(+), `p2`(-) | CapacitorP; Battery uses `plus`/`minus` |
+| Diode-family | `a`(anode), `k`(cathode) | Diode, LED, Zener, Schottky, TVS |
+| BJT | `b`, `c`, `e` | NPN, PNP |
+| MOSFET | `g`, `d`, `s` | NMOS, PMOS |
+| Connector | `pin_1`, `pin_2`, ... `pin_N` | Connector1–Connector12, Connector2x4–2x10 |
+| Op-amp | `inp`, `inm`, `out`, `vcc`, `vee` | OpAmp, OpAmpSignal, OpAmpPower |
+| Regulator | `vin`, `gnd`, `vout` | Regulator3Pin |
+| Power/GND flag | `pin` | PWR, PWRArrow, GND, GNDTriangle, etc. |
+| MCU / IC | Descriptive (datasheet) | RP2350A (`gp0`..`gp29`, `usb_dp`, etc.) |
+| Potentiometer | `p1`, `p2`, `wiper` | Potentiometer |
+| Transformer | `pri1`, `pri2`, `sec1`, `sec2` | Transformer |
+| Crystal | `p1`, `p2` | Crystal |
+
+**Tip**: For connectors, use per-instance pin aliasing to give meaningful names:
+`J1: Connector4 pins: { pin_1: VBUS, pin_2: DM, pin_3: DP, pin_4: GND }`
+
 ### passive.alib
 
 | Part | Pins | Parameters | Symbol |
@@ -412,15 +570,14 @@ See the public wiki page [Custom Symbol Authoring](https://github.com/alphaeleme
 
 | Part | Pin | Symbol | Description |
 |------|-----|--------|-------------|
-| VCC | pin(passive) | power_flag | Power supply flag (T-bar) |
-| VDD | pin(passive) | power_flag | Power supply flag (T-bar) |
-| POWER | pin(power) | power_arrow | Power supply arrow |
-| GND | pin(passive) | gnd_flag | Signal ground (three lines) |
-| CGND | pin(passive) | gnd_triangle | Chassis ground (▽) |
-| EGND | pin(passive) | gnd_earth | Earth ground (hatch lines) |
-| PGND | pin(passive) | gnd_protective | Protective earth (circle + earth) |
+| PWR | pin(power) | power_flag | Power net flag (instance name becomes net label, e.g. `VCC: PWR`) |
+| PWRArrow | pin(power) | power_arrow | Power net flag, arrow style |
+| GND | pin(power) | gnd_flag | Ground net flag (standard 3-line symbol) |
+| GNDTriangle | pin(power) | gnd_triangle | Ground net flag (triangle / signal-ground symbol) |
+| GNDEarth | pin(power) | gnd_earth | Earth ground net flag (chassis / PE symbol) |
+| GNDProtective | pin(power) | gnd_protective | Protective earth net flag (circle-cross symbol) |
 
-**Power symbol labels**: The instance name is displayed as the net name label. Example: `VCC1: VCC` → displays "VCC1".
+**Power symbol labels**: The instance name is displayed as the net name label. Example: `VCC1: PWR` → displays "VCC1". Prefer the `nets { ... }` + `net <Name> [bind]` net-tap form (§4, "nets Block") over instantiating these parts directly — it lets many taps share one label and, with `bind`, auto-wires nearby supply pins.
 
 ---
 
@@ -480,8 +637,7 @@ All DRC rules detected by `aelm check`. Errors cause build failure (exit 1), War
 | Code | Category | Description |
 |------|----------|-------------|
 | DRC-E001 | Unconnected | Pin is not connected to any net |
-| DRC-E002 | Power/GND | Power pin not connected to power net |
-| DRC-E003 | Power/GND | Ground pin not connected to GND net |
+| DRC-E002 | Power/GND | Supply pin (power or ground) not connected to a supply net |
 | DRC-E004 | Type mismatch | Output-to-output short circuit (same net) |
 | DRC-E005 | Unconnected | Input pin has no driver (undriven input) |
 | DRC-E006 | Unconnected | OpenCollector pin without pull-up resistor |
@@ -559,7 +715,7 @@ R_UNUSED: Resistor
 
 #### Available Codes
 
-All codes listed in §8.5 DRC Rule Reference (DRC-E001~E007, DRC-W001~W006) can be specified.
+All codes listed in §8.5 DRC Rule Reference (DRC-E001, E002, E004~E007, DRC-W001~W006) can be specified.
 
 #### Notes
 
