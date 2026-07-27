@@ -621,7 +621,7 @@ Stdlib parts follow domain-standard pin naming. Use `get_part_info` to check exa
 | Diode-family | `a`(anode), `k`(cathode) | Diode, LED, Zener, Schottky, TVS |
 | BJT | `b`, `c`, `e` | NPN, PNP |
 | MOSFET | `g`, `d`, `s` | NMOS, PMOS |
-| Connector | `pin_1`, `pin_2`, ... `pin_N` | Connector1–Connector12, Connector2x4–2x10 |
+| Connector | `pin_1`, `pin_2`, ... `pin_N` | Connector1–Connector12, Connector2x4–2x10, Connector27Dio (2x14/13 asymmetric) |
 | Op-amp | `inp`, `inm`, `out`, `vcc`, `vee` | OpAmp, OpAmpSignal, OpAmpPower |
 | Regulator | `vin`, `gnd`, `vout` | Regulator3Pin |
 | Power/GND flag | `pin` | PWR, PWRArrow, GND, GNDTriangle, etc. |
