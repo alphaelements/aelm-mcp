@@ -3,6 +3,34 @@
 Format: [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-07-27
+
+### Added
+
+- **`scaffold_circuit` implicit-supply auto-bind (t52.9).** Scaffolded parts
+  with `power` / `ground` pins now get a `net <NAME> bind` net tap (plus the
+  matching `nets {}` declaration) instead of being left unwired. The
+  generated skeleton also emits `use "stdlib/..."` imports for every stdlib
+  part it references, so `check`'s validation pass actually resolves those
+  parts instead of silently skipping DRC for them.
+- **`bind` net-tap syntax documented** in `docs/dsl-reference.md` (§4 `nets`
+  Block): `net NAME bind` / `net NAME bind(radius: N)` forms, electrical-type
+  compatibility rules, resolve-at-save semantics, and the `I_BIND_001` /
+  `E_BIND_001` diagnostics.
+- `parse`, `validate` (`aelm check`), and `format` (`aelm fmt`) already
+  passed the `bind` field / auto-bind resolution / write-back through
+  unchanged (they shell out directly to the CLI) — verified against the
+  `net_tap_bind_*` fixtures.
+
+### Known limitations
+
+- `analyze_connectivity` / `extract_netlist` do not run bind resolution
+  before building their net/fan-out graph, so a `bind` tap's synthesized
+  connections are invisible to those two tools (an instance whose only wire
+  comes from a `bind` tap still reports as isolated). This is a gap in the
+  underlying `aelm analyze *` CLI commands, not in the MCP pass-through
+  layer — tracked for a follow-up task.
+
 ## [0.5.0] - 2026-05-20
 
 ### Added

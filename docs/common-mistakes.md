@@ -6,7 +6,7 @@ This guide covers the most frequent mistakes when writing AELM circuits and how 
 
 ## 1. Missing Power and Ground Connections
 
-**Problem**: DRC-E002 / DRC-E003 -- Power and ground pins are not connected to power/ground nets. This is the most common mistake for beginners: placing active components without wiring their supply pins.
+**Problem**: DRC-E002 -- A supply pin (power or ground) is not connected to any supply net. This is the most common mistake for beginners: placing active components without wiring their supply pins.
 
 ```
 // BAD: Missing power connections
@@ -23,11 +23,11 @@ module Bad {
 module Good {
     instances {
         U1: OpAmp
-        PWR: VCC
+        PWR1: PWR
         GND1: GND
     }
     connections {
-        PWR.pin -> U1.vcc
+        PWR1.pin -> U1.vcc
         U1.vee -> GND1.pin
     }
 }
@@ -82,8 +82,8 @@ part BadPower {
 // GOOD: Correct electrical types
 part GoodPower {
     pins {
-        vcc: power         // DRC-E002 will fire if not on power net
-        gnd: ground        // DRC-E003 will fire if not on ground net
+        vcc: power         // DRC-E002 will fire if not on a supply net
+        gnd: ground        // DRC-E002 will fire if not on a supply net
         sig_in: input      // DRC-E005 will fire if undriven
         sig_out: output    // DRC-E004 will fire if shorted
     }
