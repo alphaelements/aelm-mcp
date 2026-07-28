@@ -27,6 +27,8 @@
 //!   verdict).
 //! - [`suggest`]: cluster grouping, complementary-net pairing (§14.3 MUST
 //!   both-legs-atomic), and the `detect_decoupling_clusters` orchestrator.
+//! - [`wrapper`]: t65 `suggested_wrapper` — the guidance-only `block(shape:
+//!   none) { instances {...} } ` DSL snippet generator (t54/t54.1).
 
 mod design_index;
 mod detect;
@@ -35,6 +37,7 @@ mod geometry;
 mod separation;
 mod suggest;
 mod types;
+mod wrapper;
 
 pub use separation::check_cluster_separation;
 pub use suggest::{detect_decoupling_clusters, detect_from_json};

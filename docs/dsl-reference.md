@@ -573,6 +573,31 @@ apply as-is:
   name/position across suggestions — apply it once, not once per
   suggestion that references it.
 
+**`suggested_wrapper`: optional `shape: none` visual grouping (guidance
+only, never auto-applied).** When a capacitor was synthesized for the
+cluster (`cap_positions` non-empty), each entry also carries a
+`suggested_wrapper` string — a DSL snippet that wraps the row's
+`cluster_cap_*` instances in a `block(shape: none) { instances {...} } `
+frameless group (§6.5 of `BD-BlockDiagram.md`, the visual-grouping-only
+block variant with no border or drilldown; the label is rendered as a
+click/drag handle):
+
+```aelm
+cluster_U1_VCC_3V3: block(shape: none) {
+    instances {
+        cluster_cap_U1_VCC_3V3_0: Capacitor(value: 100n) place: (52, 60)
+    }
+}
+```
+
+This is purely additive guidance for the caller to optionally paste into
+the source file — `suggest_placement` never mutates the circuit itself, and
+`suggested_wrapper` is `null` for a cluster whose complementary net could
+not be resolved (no capacitor proposed, nothing to group). The wrapped
+instance names match `cap_to_tap_connections`'s `.p1`/`.p2` cap names
+exactly, so applying both together is a single copy/paste of the cap
+row plus the reported `shared_taps`/`cap_to_tap_connections` wiring.
+
 Full design rationale: `wiki/Specification/BD-Layout.md` §14.
 
 ---
@@ -624,7 +649,7 @@ MCU: block(shape: rect, label: "MCU") {
 
 **Stereotype shapes** (13): `actor`, `database`, `cylinder`, `queue`, `antenna`, `display_monitor`, `sensor`, `server`, `storage_disk`, `oscillator_block`, `signal_generator`, `clock_source`, `noise_source`
 
-**Frameless variant** (1, v5+): `none` — draws zero border and zero label for the block itself. Electrical integration, local coordinates, and auto-sizing are otherwise identical to a normal `instances {}` nest (see `BD-BlockDiagram` §6.5); only the border/label are skipped. Use it to visually group instances (e.g. a decoupling-capacitor cluster) without implying a functional block boundary:
+**Frameless variant** (1, v5+): `none` — draws zero border for the block itself; the label is rendered and doubles as a click/drag handle for selecting the parent group. Electrical integration, local coordinates, and auto-sizing are otherwise identical to a normal `instances {}` nest (see `BD-BlockDiagram` §6.5); only the border is skipped. Use it to visually group instances (e.g. a decoupling-capacitor cluster) without implying a functional block boundary:
 
 ```aelm
 CLUSTER: block(shape: none, label: "Decoupling") {

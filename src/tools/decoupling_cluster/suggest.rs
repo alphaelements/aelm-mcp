@@ -20,6 +20,7 @@ use super::geometry::{
 };
 use super::separation::BindTapEntry;
 use super::types::{ClusterKey, ClusterParams, ClusterSuggestion, GridPoint, PinRef, SharedTap};
+use super::wrapper::build_shape_none_wrapper;
 
 /// A leg pair's `(shared_taps, cap_to_tap_connections)` result — the same
 /// shape [`both_legs_atomic`] and its two call-site helpers each return.
@@ -486,6 +487,41 @@ fn reuse_or_compute_leg(
     compute_net_leg(spec, params, laid_out_pins, design, proposed_taps_by_net)
 }
 
+/// Resolve `cap_positions` for one cluster suggestion: empty when no
+/// capacitor was synthesized (`cap_to_tap_connections` empty, no
+/// complementary net resolvable — the "1 cap row per synthesized cap"
+/// geometry has nothing to place a row for); otherwise the §14.2 cap-row
+/// placement, advanced past any earlier same-`(parent_instance,
+/// suggested_edge)` sibling row via `cap_row_sibling_counts`. Split out of
+/// `build_cluster_suggestion` to stay under clippy's function-length lint.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one cap-row placement call's full context, no natural sub-struct"
+)]
+fn resolve_cap_positions(
+    cap_to_tap_connections: &[(String, String)],
+    parent_instance: &str,
+    suggested_edge: &'static str,
+    ic_center: GridPoint,
+    representative: &LaidOutPin,
+    params: ClusterParams,
+    cap_row_sibling_counts: &BTreeMap<(String, String), usize>,
+) -> Vec<(i32, i32)> {
+    if cap_to_tap_connections.is_empty() {
+        return Vec::new();
+    }
+    let sibling_index = *cap_row_sibling_counts
+        .get(&(parent_instance.to_string(), suggested_edge.to_string()))
+        .unwrap_or(&0);
+    cluster_cap_positions(
+        ic_center,
+        representative,
+        suggested_edge,
+        params,
+        sibling_index,
+    )
+}
+
 /// Build one [`ClusterSuggestion`] for a `(parent_instance, net_name)`
 /// cluster key, or `None` if the required pin/component data cannot be
 /// resolved from `layout --json` (defensive — a cluster whose IC pins are
@@ -627,28 +663,22 @@ fn build_cluster_suggestion(
         }
     };
 
-    // No capacitor synthesized (no complementary net resolvable) -> no cap
-    // row either; the "1 cap row per synthesized cap" geometry has nothing
-    // to place a row for.
-    let cap_positions = if cap_to_tap_connections.is_empty() {
-        Vec::new()
-    } else {
-        let sibling_index = *cap_row_sibling_counts
-            .get(&(parent_instance.clone(), suggested_edge.to_string()))
-            .unwrap_or(&0);
-        cluster_cap_positions(
-            ic_center,
-            representative,
-            suggested_edge,
-            params,
-            sibling_index,
-        )
-    };
+    let cap_positions = resolve_cap_positions(
+        &cap_to_tap_connections,
+        parent_instance,
+        suggested_edge,
+        ic_center,
+        representative,
+        params,
+        cap_row_sibling_counts,
+    );
 
     let superseded_instances: Vec<String> = {
         let set: std::collections::BTreeSet<String> = superseded_instances.into_iter().collect();
         set.into_iter().collect()
     };
+
+    let suggested_wrapper = build_shape_none_wrapper(parent_instance, net_name, &cap_positions);
 
     Some(ClusterSuggestion {
         parent_instance: parent_instance.clone(),
@@ -660,6 +690,7 @@ fn build_cluster_suggestion(
         shared_taps,
         cap_to_tap_connections,
         superseded_instances,
+        suggested_wrapper,
     })
 }
 

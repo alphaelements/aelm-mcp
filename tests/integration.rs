@@ -1031,6 +1031,124 @@ async fn test_suggest_placement_decoupling_cluster_both_legs_atomic() {
     );
 }
 
+/// t65: `suggest_placement`'s decoupling-cluster suggestions should also
+/// propose wrapping the recommended `cap_positions` instances in a
+/// `block(shape: none) { instances {...} }` frameless group (t54/t54.1) —
+/// additive guidance only, never auto-applied to the source file.
+#[tokio::test]
+async fn test_suggest_placement_decoupling_cluster_includes_shape_none_wrapper() {
+    let source = decoupling_cluster_source();
+    let r = tools::advanced::suggest_placement(&cli(), &source, None, None, None).await;
+    assert!(is_success(&r), "suggest_placement should succeed");
+    let text = result_text(&r);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("valid JSON output");
+    let suggestions = json
+        .get("decoupling_cluster_suggestions")
+        .and_then(serde_json::Value::as_array)
+        .expect("decoupling_cluster_suggestions array");
+    let cluster = &suggestions[0];
+
+    let wrapper = cluster
+        .get("suggested_wrapper")
+        .and_then(serde_json::Value::as_str)
+        .expect("suggested_wrapper field must be present and be a string");
+
+    assert!(
+        wrapper.contains("block(shape: none)"),
+        "wrapper snippet must use the t54.1 frameless block variant: {wrapper}"
+    );
+    assert!(
+        wrapper.contains("instances {"),
+        "wrapper snippet must use the §6.2.1 instances{{}} nest: {wrapper}"
+    );
+
+    // Every synthesized cap instance named in `cap_to_tap_connections` (the
+    // `.p1` leg's cap name) must appear inside the wrapper snippet.
+    let connections = cluster
+        .get("cap_to_tap_connections")
+        .and_then(serde_json::Value::as_array)
+        .expect("cap_to_tap_connections array");
+    let cap_names: std::collections::BTreeSet<String> = connections
+        .iter()
+        .filter_map(|c| c.get(0).and_then(serde_json::Value::as_str))
+        .filter_map(|s| s.strip_suffix(".p1"))
+        .map(ToString::to_string)
+        .collect();
+    assert!(
+        !cap_names.is_empty(),
+        "expected at least one synthesized cap: {text}"
+    );
+    for cap_name in &cap_names {
+        assert!(
+            wrapper.contains(cap_name.as_str()),
+            "wrapper snippet must name every synthesized cap ({cap_name}): {wrapper}"
+        );
+    }
+
+    // Response must not include any indication of file mutation — this is
+    // suggestion-only guidance for the caller to optionally apply.
+    assert!(
+        !json
+            .as_object()
+            .expect("response object")
+            .contains_key("applied"),
+        "suggest_placement must never auto-apply the wrapper suggestion"
+    );
+}
+
+/// t65 dogfooding check: `suggested_wrapper` must be more than
+/// string-contains matches against the expected DSL — it must actually
+/// PARSE via the real `aelm` binary once embedded in a `block_diagram`
+/// module. `block(shape: none) { ... }` is a NAMED instance (`CLUSTER:
+/// block(shape: none) { ... }`, per `wiki/Specification/BD-BlockDiagram.md`
+/// §6.5.1's worked example and `E001`'s `expected ... block_instance ...`
+/// grammar rule) — a bare unnamed `block(shape: none) { ... }` statement is
+/// a grammar error, so the snippet must supply an instance name.
+#[tokio::test]
+async fn test_suggest_placement_decoupling_cluster_wrapper_snippet_parses() {
+    let source = decoupling_cluster_source();
+    let r = tools::advanced::suggest_placement(&cli(), &source, None, None, None).await;
+    assert!(is_success(&r), "suggest_placement should succeed");
+    let text = result_text(&r);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("valid JSON output");
+    let suggestions = json
+        .get("decoupling_cluster_suggestions")
+        .and_then(serde_json::Value::as_array)
+        .expect("decoupling_cluster_suggestions array");
+    let wrapper = suggestions[0]
+        .get("suggested_wrapper")
+        .and_then(serde_json::Value::as_str)
+        .expect("suggested_wrapper field must be present and be a string");
+
+    let embedded = format!(
+        "# aelm-version: 0.7.0\n\
+         part Capacitor {{\n    pins {{ p1: passive @1  p2: passive @2 }}\n    symbol: capacitor\n}}\n\n\
+         module M {{\n    stereotype: block_diagram\n    instances {{\n        {wrapper}\n    }}\n}}\n"
+    );
+    let validate_r = tools::parse::validate(&cli(), &embedded).await;
+    assert!(
+        is_success(&validate_r),
+        "the `check` tool call itself should succeed"
+    );
+    let validate_text = result_text(&validate_r);
+    let validate_json: serde_json::Value =
+        serde_json::from_str(&validate_text).expect("valid JSON output");
+    // `is_success`/`is_error` only reflects whether the MCP tool call itself
+    // ran (it did — `aelm check` always returns a JSON report even for
+    // invalid DSL); the DSL's own parse/DRC verdict is `data.success` inside
+    // that report, which is what must be true for a genuinely parseable
+    // snippet.
+    assert_eq!(
+        validate_json
+            .get("success")
+            .and_then(serde_json::Value::as_bool),
+        Some(true),
+        "suggested_wrapper snippet must be valid DSL once embedded in a \
+         block_diagram module's instances{{}} (no E001/grammar errors): \
+         {wrapper}\nfull source:\n{embedded}\ncheck result: {validate_text}"
+    );
+}
+
 /// Extract the tap instance name a given cap leg suffix (`.p1`/`.p2`)
 /// connects to, from a `cap_to_tap_connections` JSON array.
 fn extract_tap_name(connections: &[serde_json::Value], leg_suffix: &str) -> Option<String> {

@@ -82,6 +82,16 @@ pub struct ClusterSuggestion {
     /// rework round 3 BLOCKER: a suggestion is a REPLACEMENT for existing
     /// manual wiring, never a pure addition to it).
     pub superseded_instances: Vec<String>,
+    /// t65: optional guidance-only DSL snippet wrapping this suggestion's
+    /// synthesized `cap_positions` instances in a `block(shape: none) {
+    /// instances {...} }` frameless group (t54 group mechanism / t54.1
+    /// frameless variant, `wiki/Specification/BD-BlockDiagram.md` §6.5) —
+    /// decoupling clusters are the primary motivating use case for both.
+    /// `None` when no capacitor was synthesized for this cluster
+    /// (`cap_positions` is empty, e.g. no complementary net resolvable,
+    /// §14.3 MUST). Never applied automatically: the caller/AI agent must
+    /// paste it into the source file itself if desired.
+    pub suggested_wrapper: Option<String>,
 }
 
 /// User-adjustable distance parameters (t53.3). Falls back to the §14.2/§14.6
