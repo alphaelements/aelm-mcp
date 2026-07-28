@@ -423,7 +423,7 @@ impl AelmMcpServer {
     }
 
     #[tool(
-        description = "Generate a bill of materials grouped by part and value, with footprints and reference designators."
+        description = "Generate a bill of materials grouped by part and value, with footprints, reference designators, and procurement metadata (mpn/manufacturer/datasheet) when the part defines a metadata{} block."
     )]
     async fn extract_bom(&self, Parameters(a): Parameters<AnalyzeArgs>) -> CallToolResult {
         tools::project::extract_bom(&self.cli, &a.source, a.module.as_deref()).await

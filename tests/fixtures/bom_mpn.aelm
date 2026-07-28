@@ -1,0 +1,24 @@
+# aelm-version: 0.5.0
+// Fixture for extract_bom MPN/manufacturer/datasheet passthrough (t40.4).
+part Resistor {
+    pins {
+        a: passive @1
+        b: passive @2
+    }
+    symbol: resistor
+    footprints {
+        default: "0603"
+    }
+    metadata {
+        manufacturer: "Yageo"
+        mpn: "RC0603FR-0710KL"
+        datasheet: "https://www.yageo.com/upload/media/product/rc.pdf"
+        categories: ["passive"]
+    }
+}
+
+module BomModule {
+    instances {
+        R1: Resistor place: (0, 0)
+    }
+}

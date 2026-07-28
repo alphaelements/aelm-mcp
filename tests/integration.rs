@@ -279,6 +279,33 @@ async fn test_extract_bom_with_module() {
 }
 
 #[tokio::test]
+async fn test_extract_bom_includes_mpn_manufacturer_datasheet() {
+    // t40.4: extract_bom passes through the CLI's `analyze bom --json`
+    // output verbatim, so procurement metadata (mpn/manufacturer/datasheet)
+    // from a part's `metadata{}` block must reach the MCP caller unmodified.
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/bom_mpn.aelm"
+    ))
+    .expect("fixture bom_mpn.aelm");
+    let r = tools::project::extract_bom(&cli(), &source, None).await;
+    assert!(is_success(&r), "extract_bom should succeed");
+    let text = result_text(&r);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+    let bom = json["data"]["bom"].as_array().expect("bom array");
+    let resistor = bom
+        .iter()
+        .find(|e| e["part"].as_str() == Some("Resistor"))
+        .expect("Resistor BOM line");
+    assert_eq!(resistor["mpn"].as_str(), Some("RC0603FR-0710KL"));
+    assert_eq!(resistor["manufacturer"].as_str(), Some("Yageo"));
+    assert_eq!(
+        resistor["datasheet"].as_str(),
+        Some("https://www.yageo.com/upload/media/product/rc.pdf")
+    );
+}
+
+#[tokio::test]
 async fn test_analyze_connectivity() {
     let r = tools::project::analyze_connectivity(&cli(), &rc_source(), None).await;
     assert!(is_success(&r), "analyze_connectivity should succeed");
