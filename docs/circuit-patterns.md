@@ -498,6 +498,28 @@ module SensorHub {
 
 The `MCU` and `TEMP` blocks publish bundle ports, letting you keep the diagram abstract while still conveying that the two chips speak I2C. The `CLOUD`, `RADIO`, and `STORE` blocks remain pin-less placeholders -- they document intent without forcing every detail today.
 
+### 9.1 Frameless Visual Grouping (`shape: none`)
+
+`block(shape: none)` reuses the same `instances { }` nesting as any other block, but draws no border and no label -- only a visual grouping cue, not a functional boundary. Use it to cluster instances that are electrically independent nets but should be laid out together, such as a decoupling-capacitor bank next to an IC:
+
+```aelm
+module PowerStage {
+    stereotype: block_diagram
+
+    instances {
+        DECOUPLING: block(shape: none, label: "Decoupling") {
+            instances {
+                C1: Capacitor(cap: "100nF") place: (0, 0)
+                C2: Capacitor(cap: "100nF") place: (0, 3)
+                C3: Capacitor(cap: "10uF")  place: (0, 6)
+            }
+        }
+    }
+}
+```
+
+Electrical integration, local coordinates, and auto-sizing are unchanged from a normal `instances {}` nest -- only the border/label rendering is skipped (`wiki/Specification/BD-BlockDiagram.md` §6.5).
+
 ---
 
 ## 10. Flow Chart -- Power-On Sequence

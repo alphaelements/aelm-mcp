@@ -608,6 +608,37 @@ See the public wiki page [Custom Symbol Authoring](https://github.com/alphaeleme
 
 ---
 
+## §5.6 Block-Diagram Primitives (`block(shape: ...)`)
+
+`block(...)` instances (used inside `stereotype: block_diagram` / `flow_diagram` modules) require a `shape:` argument chosen from a fixed vocabulary — `E_BD_003` rejects any other value.
+
+```aelm
+MCU: block(shape: rect, label: "MCU") {
+    instances {
+        CORE: block(shape: rect, label: "CORE") place: (0, 0)
+    }
+}
+```
+
+**Basic shapes** (6): `rect`, `rounded_rect`, `circle`, `hexagon`, `cloud`, `parallelogram`
+
+**Stereotype shapes** (13): `actor`, `database`, `cylinder`, `queue`, `antenna`, `display_monitor`, `sensor`, `server`, `storage_disk`, `oscillator_block`, `signal_generator`, `clock_source`, `noise_source`
+
+**Frameless variant** (1, v5+): `none` — draws zero border and zero label for the block itself. Electrical integration, local coordinates, and auto-sizing are otherwise identical to a normal `instances {}` nest (see `BD-BlockDiagram` §6.5); only the border/label are skipped. Use it to visually group instances (e.g. a decoupling-capacitor cluster) without implying a functional block boundary:
+
+```aelm
+CLUSTER: block(shape: none, label: "Decoupling") {
+    instances {
+        C1: Capacitor(cap: "100nF") place: (0, 0)
+        C2: Capacitor(cap: "100nF") place: (0, 3)
+    }
+}
+```
+
+Full spec: `wiki/Specification/BD-BlockDiagram.md` §6.5.
+
+---
+
 ## §6 Standard Library Catalog
 
 ### Pin Naming Conventions
