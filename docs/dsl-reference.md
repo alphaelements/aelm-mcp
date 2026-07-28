@@ -686,6 +686,16 @@ Stdlib parts follow domain-standard pin naming. Use `get_part_info` to check exa
 
 **Note**: stdlib Resistor/Capacitor/Inductor pin names are `p1`/`p2`. If you define them locally with `a`/`b`, be careful about pin name mismatches.
 
+### optical.alib
+
+| Part | Pins | Symbol |
+|------|------|--------|
+| Photodiode | a(passive), k(passive) | photodiode |
+| Phototransistor | c(output), e(passive) | phototransistor |
+| Optocoupler | a(passive), k(passive), c(passive), e(passive) | optocoupler |
+
+**Note**: Photodiode/Phototransistor/Optocoupler are defined exclusively here, not in `semiconductor.alib`.
+
 ### power.alib
 
 | Part | Pin | Symbol | Description |
