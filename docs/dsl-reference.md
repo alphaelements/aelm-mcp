@@ -730,6 +730,8 @@ All DRC rules detected by `aelm check`. Errors cause build failure (exit 1), War
 | DRC-E004 | Type mismatch | Output-to-output short circuit (same net) |
 | DRC-E005 | Unconnected | Input pin has no driver (undriven input) |
 | DRC-E006 | Unconnected | OpenCollector pin without pull-up resistor |
+| DRC-E008 | Dangling reference | `connections{}` references a pin that does not exist on the part |
+| DRC-E009 | Unresolved reference | Instance `type_name` does not resolve to any known part or module |
 
 ### Warnings (Quality Warnings)
 
@@ -804,7 +806,7 @@ R_UNUSED: Resistor
 
 #### Available Codes
 
-All codes listed in §8.5 DRC Rule Reference (DRC-E001, E002, E004~E007, DRC-W001~W006) can be specified.
+All codes listed in §8.5 DRC Rule Reference (DRC-E001, E002, E004~E009, DRC-W001~W006) can be specified.
 
 #### Notes
 
