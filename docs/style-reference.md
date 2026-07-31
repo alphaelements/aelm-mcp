@@ -62,6 +62,47 @@ Resistor {
 
 ---
 
+## §2a `groups {}` — Named Item Groups
+
+`groups {}` declares named sets of module-scope items that move together in
+the editor (marquee select, drag). Membership only — a group owns no
+coordinate frame and no wiring.
+
+```astyle
+groups {
+    ANALOG_FRONTEND: [ R1, block:INPUT_FILTER, net_tap:VDD_TAP ]
+}
+```
+
+Each member is tagged by kind:
+
+| Member syntax | Matches |
+|---------------|---------|
+| `NAME` (bare) | An instance (`instances { NAME: ... }`) |
+| `block:NAME`  | A block primitive (`block_instances`) |
+| `net_tap:NAME` | A net tap (`net_taps`) |
+
+A stylesheet may declare multiple groups; group names must be unique within
+the file. Group members are validated against the module they apply to.
+
+### Group Diagnostics
+
+| Code | Severity | Meaning |
+|------|----------|---------|
+| `E_GROUP_001` | Error | A group member (instance/block/net tap) no longer exists in the module — the group declaration and the module have drifted apart |
+| `I_GROUP_001` | Info | A delete or rename operation automatically scrubbed a group member to keep it consistent; informational, not an error |
+
+`E_GROUP_001` is checked against the live module, not just the stylesheet, so
+it requires both files: `aelm pipeline --stages check --style <sheet.astyle>
+<circuit.aelm>` reports it via the CLI, and the VS Code extension surfaces it
+in the Problems panel automatically when a stylesheet is attached to the
+document. Deleting or renaming a grouped instance/block/net tap through the
+editor's own operations scrubs the group automatically (emitting
+`I_GROUP_001`), so `E_GROUP_001` normally only appears when a stylesheet is
+edited by hand or shared across circuits with diverging content.
+
+---
+
 ## §3 Selectors
 
 ### Types and Specificity
