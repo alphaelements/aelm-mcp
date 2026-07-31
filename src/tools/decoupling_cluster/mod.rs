@@ -42,8 +42,9 @@ mod wrapper;
 pub use separation::check_cluster_separation;
 pub use suggest::{detect_decoupling_clusters, detect_from_json};
 pub use types::{
-    ClusterKey, ClusterParams, ClusterSuggestion, GridPoint, PinRef, SharedTap,
-    DEFAULT_BIND_MARGIN, DEFAULT_CLUSTER_OFFSET, DEFAULT_CLUSTER_PITCH, DEFAULT_TAP_OFFSET,
+    ClusterKey, ClusterParams, ClusterSuggestion, DecouplingRail, DecouplingRailBank, GridPoint,
+    PinRef, RoutedConnection, SharedTap, DEFAULT_BIND_MARGIN, DEFAULT_CLUSTER_OFFSET,
+    DEFAULT_CLUSTER_PITCH, DEFAULT_TAP_OFFSET,
 };
 
 // `compute_tap_place`/`compute_cluster_bind_radius` are re-exported for

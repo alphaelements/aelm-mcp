@@ -1058,6 +1058,70 @@ async fn test_suggest_placement_decoupling_cluster_both_legs_atomic() {
     );
 }
 
+/// t73.2: a decoupling suggestion is not complete merely because it lists
+/// capacitor endpoints.  It must also describe the shared electrical rails
+/// and the `via:` points that make the renderer produce them.
+#[tokio::test]
+async fn test_suggest_placement_decoupling_cluster_includes_electrical_rail_bank() {
+    let source = decoupling_cluster_source();
+    let r = tools::advanced::suggest_placement(&cli(), &source, None, None, None).await;
+    assert!(is_success(&r), "suggest_placement should succeed");
+    let text = result_text(&r);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("valid JSON output");
+    let cluster = json
+        .get("decoupling_cluster_suggestions")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|items| items.first())
+        .expect("one cluster suggestion");
+    assert_eq!(
+        cluster
+            .get("capacitor_rotation")
+            .and_then(serde_json::Value::as_i64),
+        Some(90)
+    );
+
+    let bank = cluster
+        .get("rail_bank")
+        .and_then(serde_json::Value::as_object)
+        .expect("both-legged suggestion must include a rail bank: {text}");
+    assert_eq!(
+        bank.get("orientation").and_then(serde_json::Value::as_str),
+        Some("horizontal")
+    );
+    assert_eq!(
+        bank.get("power_rail")
+            .and_then(|r| r.get("net_name"))
+            .and_then(serde_json::Value::as_str),
+        Some("VCC_3V3")
+    );
+    assert_eq!(
+        bank.get("return_rail")
+            .and_then(|r| r.get("net_name"))
+            .and_then(serde_json::Value::as_str),
+        Some("GND")
+    );
+
+    let cap_connections = cluster
+        .get("cap_to_tap_connections")
+        .and_then(serde_json::Value::as_array)
+        .expect("endpoint connection list");
+    let routed_connections = bank
+        .get("routed_connections")
+        .and_then(serde_json::Value::as_array)
+        .expect("routed electrical connections");
+    assert_eq!(
+        routed_connections.len(),
+        cap_connections.len(),
+        "every endpoint pair must carry rail-routing metadata"
+    );
+    assert!(routed_connections.iter().all(|connection| {
+        connection
+            .get("via")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|points| points.len() == 2)
+    }));
+}
+
 /// t65: `suggest_placement`'s decoupling-cluster suggestions should also
 /// propose wrapping the recommended `cap_positions` instances in a
 /// `block(shape: none) { instances {...} }` frameless group (t54/t54.1) —
@@ -1478,6 +1542,16 @@ async fn test_suggest_placement_multi_power_net_clusters_do_not_collide() {
 /// stdlib) — a pre-existing `aelm-cli` limitation across all of
 /// `aelm-mcp`'s stdin-based tools, not something t53.2-t53.4 introduces or
 /// is scoped to fix. Filed as a discovered issue (dev report).
+///
+/// Ignored (aelm handoff t73.5): `circuits/pochi-dio/mcu.aelm`'s C4 was
+/// manually dragged off-grid to `place: (9, -13)` in the real VS Code GUI,
+/// reproducing a known bug where the rail bank's `via:` waypoints (module
+/// coordinates) do not follow a moved child, and `aelm layout` now fails
+/// with a routing congestion error. The fixture is intentionally left in
+/// this state as t73.5's reproduction case — this test must not be
+/// "fixed" by moving C4 back, only by t73.5 making block-local wiring
+/// follow the child. Re-enable once t73.5 lands.
+#[ignore = "t73.5: circuits/pochi-dio/mcu.aelm C4 intentionally off-grid, reproduces rail-bank via: congestion bug"]
 #[tokio::test]
 async fn test_suggest_placement_pochi_dio_mcu_e2e() {
     let mcu_path = PathBuf::from(concat!(

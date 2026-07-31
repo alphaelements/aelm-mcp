@@ -19,7 +19,10 @@ use super::geometry::{
     cluster_cap_positions, component_position, compute_net_leg, orientation_for, NetLeg, NetLegSpec,
 };
 use super::separation::BindTapEntry;
-use super::types::{ClusterKey, ClusterParams, ClusterSuggestion, GridPoint, PinRef, SharedTap};
+use super::types::{
+    ClusterKey, ClusterParams, ClusterSuggestion, DecouplingRail, DecouplingRailBank, GridPoint,
+    PinRef, RoutedConnection, SharedTap,
+};
 use super::wrapper::build_shape_none_wrapper;
 
 /// A leg pair's `(shared_taps, cap_to_tap_connections)` result — the same
@@ -322,6 +325,7 @@ fn build_leg_with_existing_complementary_tap(
     existing_tap: &str,
     design: &DesignIndex,
     laid_out_pins: &[LaidOutPin],
+    num_caps: usize,
 ) -> LegWiring {
     let mut shared_taps = BTreeMap::new();
     if primary_leg.separation_ok {
@@ -345,14 +349,15 @@ fn build_leg_with_existing_complementary_tap(
         );
     }
 
-    let cap_name = format!("cluster_cap_{parent_instance}_{net_name}_0");
-    let mut cap_to_tap_connections = vec![
-        (
+    let mut cap_to_tap_connections = Vec::with_capacity(num_caps * 2 + 1);
+    for n in 0..num_caps {
+        let cap_name = format!("cluster_cap_{parent_instance}_{net_name}_{n}");
+        cap_to_tap_connections.push((
             format!("{cap_name}.p1"),
             leg_destination(primary_leg, primary_tap_name, primary_superseded_tap),
-        ),
-        (format!("{cap_name}.p2"), format!("{existing_tap}.pin")),
-    ];
+        ));
+        cap_to_tap_connections.push((format!("{cap_name}.p2"), format!("{existing_tap}.pin")));
+    }
     // §14.3(b) "タップ⇔IC本体ピンのすべてを明示配線": when the PRIMARY leg
     // fell back to a pre-existing tap (its own separation check failed),
     // that tap's OWN wire to the IC pin must be (re-)stated too — see
@@ -394,6 +399,7 @@ fn build_leg_with_synthesized_complementary_tap(
     laid_out_pins: &[LaidOutPin],
     design: &DesignIndex,
     with_primary_leg: &BTreeMap<String, Vec<BindTapEntry>>,
+    num_caps: usize,
 ) -> (LegWiring, Vec<String>) {
     let comp_tap_name = format!("cluster_tap_{parent_instance}_{}", comp.net_name);
     // §14.1 MAJOR (rework round 2): if an earlier sibling cluster on this
@@ -440,6 +446,7 @@ fn build_leg_with_synthesized_complementary_tap(
         comp.superseded_tap_if_separation_ok
             .first()
             .map(String::as_str),
+        num_caps,
     );
     (result, extra_superseded)
 }
@@ -506,6 +513,7 @@ fn resolve_cap_positions(
     representative: &LaidOutPin,
     params: ClusterParams,
     cap_row_sibling_counts: &BTreeMap<(String, String), usize>,
+    num_caps: usize,
 ) -> Vec<(i32, i32)> {
     if cap_to_tap_connections.is_empty() {
         return Vec::new();
@@ -519,7 +527,86 @@ fn resolve_cap_positions(
         suggested_edge,
         params,
         sibling_index,
+        num_caps,
     )
+}
+
+/// Build the conventional top-power/bottom-return rail contract for a row of
+/// vertical capacitors.  The `via` points are deliberately part of the
+/// electrical connection; the renderer's Steiner router consumes all of
+/// them as one net and emits rails plus junction dots.
+fn build_rail_bank(
+    primary_net: &str,
+    complementary_net: Option<&str>,
+    cap_positions: &[(i32, i32)],
+    cap_to_tap_connections: &[(String, String)],
+) -> Option<DecouplingRailBank> {
+    let complementary_net = complementary_net?;
+    // A fallback leg that explicitly reaches an IC pin cannot satisfy the
+    // bank contract (no long cap-to-IC wire), so leave this optional field
+    // absent rather than advertising a partially rail-routed suggestion.
+    if cap_to_tap_connections
+        .iter()
+        .any(|(from, _)| !matches!(from.rsplit('.').next(), Some("p1" | "p2")))
+    {
+        return None;
+    }
+    let &(first_x, row_y) = cap_positions.first()?;
+    if cap_positions.iter().any(|(_, y)| *y != row_y) {
+        return None;
+    }
+    let last_x = cap_positions.last()?.0;
+    let power_y = row_y - 1;
+    let return_y = row_y + 1;
+    let power_junctions = cap_positions
+        .iter()
+        .map(|(x, _)| GridPoint::new(*x, power_y))
+        .collect();
+    let return_junctions = cap_positions
+        .iter()
+        .map(|(x, _)| GridPoint::new(*x, return_y))
+        .collect();
+    let center_x = (first_x + last_x) / 2;
+    let routed_connections = cap_to_tap_connections
+        .iter()
+        .filter_map(|(from, to)| {
+            let (cap_name, pin) = from.rsplit_once('.')?;
+            // The generated names include the parent/net prefix, so find by
+            // trailing index rather than duplicating that naming logic here.
+            let index = cap_name.rsplit('_').next()?.parse::<usize>().ok()?;
+            let (x, _y) = *cap_positions.get(index)?;
+            let rail_y = match pin {
+                "p1" => power_y,
+                "p2" => return_y,
+                _ => return None,
+            };
+            Some(RoutedConnection {
+                from: from.clone(),
+                to: to.clone(),
+                via: vec![GridPoint::new(x, rail_y), GridPoint::new(center_x, rail_y)],
+            })
+        })
+        .collect::<Vec<_>>();
+    if routed_connections.len() != cap_to_tap_connections.len() {
+        return None;
+    }
+    Some(DecouplingRailBank {
+        orientation: "horizontal".to_string(),
+        capacitor_rotation: 90,
+        power_rail: DecouplingRail {
+            net_name: primary_net.to_string(),
+            start: GridPoint::new(first_x, power_y),
+            end: GridPoint::new(last_x, power_y),
+            junctions: power_junctions,
+        },
+        return_rail: DecouplingRail {
+            net_name: complementary_net.to_string(),
+            start: GridPoint::new(first_x, return_y),
+            end: GridPoint::new(last_x, return_y),
+            junctions: return_junctions,
+        },
+        routed_connections,
+    })
 }
 
 /// Build one [`ClusterSuggestion`] for a `(parent_instance, net_name)`
@@ -527,13 +614,9 @@ fn resolve_cap_positions(
 /// resolved from `layout --json` (defensive — a cluster whose IC pins are
 /// not laid out cannot be suggested).
 ///
-/// `num_caps` is fixed at 1 for now: `detect_decoupling_clusters` proposes
-/// one representative capacitor slot per cluster (the count of existing
-/// decoupling capacitors on that pin varies per design and is not
-/// prescribed by §14 — the AI caller adjusts `cap_positions`/count when
-/// applying the suggestion). This keeps the suggestion deterministic and
-/// avoids guessing a "correct" capacitor count from heuristics §14 does not
-/// define.
+/// The number of capacitors is the number of detected pins in the cluster.
+/// This makes a multi-pin power domain a real bank rather than a single
+/// isolated capacitor suggestion.
 ///
 /// §14.3 "危険性（MUST）": every synthesized capacitor must have BOTH legs
 /// wired atomically. `key`'s net is paired with its
@@ -576,6 +659,7 @@ fn build_cluster_suggestion(
     cap_row_sibling_counts: &BTreeMap<(String, String), usize>,
 ) -> Option<ClusterSuggestion> {
     let (parent_instance, net_name) = key;
+    let num_caps = pins.len().max(1);
     let decoupling_pins: Vec<String> = pins
         .iter()
         .map(|p| format!("{}.{}", p.parent_instance, p.parent_pin))
@@ -617,6 +701,7 @@ fn build_cluster_suggestion(
     let primary_superseded_taps = superseded_taps_for(pins);
     let mut superseded_instances = superseded_instances_for(pins, primary_leg.separation_ok);
 
+    let complementary_net_name = complementary.as_ref().map(|comp| comp.net_name.clone());
     let (shared_taps, cap_to_tap_connections) = match complementary {
         // §14.3 MUST: no complementary net resolvable at all -> drop the
         // capacitor from the cluster entirely rather than emit a
@@ -643,6 +728,7 @@ fn build_cluster_suggestion(
                     existing_tap,
                     design,
                     laid_out_pins,
+                    num_caps,
                 )
             } else {
                 let (result, extra_superseded) = build_leg_with_synthesized_complementary_tap(
@@ -656,6 +742,7 @@ fn build_cluster_suggestion(
                     laid_out_pins,
                     design,
                     &with_primary_leg,
+                    num_caps,
                 );
                 superseded_instances.extend(extra_superseded);
                 result
@@ -671,27 +758,68 @@ fn build_cluster_suggestion(
         representative,
         params,
         cap_row_sibling_counts,
+        num_caps,
     );
 
+    Some(finalize_cluster_suggestion(
+        parent_instance,
+        net_name,
+        decoupling_pins,
+        suggested_edge,
+        cap_positions,
+        shared_taps,
+        cap_to_tap_connections,
+        complementary_net_name.as_deref(),
+        superseded_instances,
+    ))
+}
+
+/// Assemble the final [`ClusterSuggestion`] once every leg and position has
+/// been resolved: dedupes `superseded_instances`, derives the rail-bank
+/// geometry and (deprecated) frameless-block wrapper snippet, then fills in
+/// the remaining fixed fields (`capacitor_rotation`, `suggested_orientation`).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one suggestion's full context, no natural sub-struct"
+)]
+fn finalize_cluster_suggestion(
+    parent_instance: &str,
+    net_name: &str,
+    decoupling_pins: Vec<String>,
+    suggested_edge: &str,
+    cap_positions: Vec<(i32, i32)>,
+    shared_taps: BTreeMap<String, SharedTap>,
+    cap_to_tap_connections: Vec<(String, String)>,
+    complementary_net_name: Option<&str>,
+    superseded_instances: Vec<String>,
+) -> ClusterSuggestion {
     let superseded_instances: Vec<String> = {
         let set: std::collections::BTreeSet<String> = superseded_instances.into_iter().collect();
         set.into_iter().collect()
     };
 
-    let suggested_wrapper = build_shape_none_wrapper(parent_instance, net_name, &cap_positions);
+    let rail_bank = build_rail_bank(
+        net_name,
+        complementary_net_name,
+        &cap_positions,
+        &cap_to_tap_connections,
+    );
+    let suggested_wrapper = build_shape_none_wrapper(parent_instance, net_name, &cap_positions, 90);
 
-    Some(ClusterSuggestion {
-        parent_instance: parent_instance.clone(),
-        net_name: net_name.clone(),
+    ClusterSuggestion {
+        parent_instance: parent_instance.to_string(),
+        net_name: net_name.to_string(),
         decoupling_pins,
         suggested_edge: suggested_edge.to_string(),
         suggested_orientation: orientation_for(suggested_edge).to_string(),
         cap_positions,
+        capacitor_rotation: 90,
         shared_taps,
         cap_to_tap_connections,
+        rail_bank,
         superseded_instances,
         suggested_wrapper,
-    })
+    }
 }
 
 /// §14.3 "危険性（MUST）": build `shared_taps` (per-leg, only where
@@ -724,6 +852,7 @@ fn both_legs_atomic(
     comp_leg: &NetLeg,
     comp_tap_name: &str,
     comp_superseded_tap: Option<&str>,
+    num_caps: usize,
 ) -> LegWiring {
     let mut shared_taps = BTreeMap::new();
     for leg in [primary_leg, comp_leg] {
@@ -738,7 +867,6 @@ fn both_legs_atomic(
         }
     }
 
-    let num_caps = 1usize;
     let mut cap_to_tap_connections = Vec::with_capacity(num_caps * 2);
     for n in 0..num_caps {
         let cap_name = format!("cluster_cap_{parent_instance}_{net_name}_{n}");

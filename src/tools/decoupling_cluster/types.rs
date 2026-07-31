@@ -58,6 +58,39 @@ pub struct SharedTap {
     pub bind_radius: f64,
 }
 
+/// One physical shared rail in a decoupling bank.  The points are grid
+/// coordinates that the applying client must preserve as `via:` waypoints;
+/// they are not decorative lines.
+#[derive(Debug, Clone, Serialize)]
+pub struct DecouplingRail {
+    pub net_name: String,
+    pub start: GridPoint,
+    pub end: GridPoint,
+    pub junctions: Vec<GridPoint>,
+}
+
+/// A normal electrical connection plus the waypoints that make it join a
+/// shared rail.  This stays separate from `cap_to_tap_connections` for
+/// backwards compatibility with callers that only understand endpoint pairs.
+#[derive(Debug, Clone, Serialize)]
+pub struct RoutedConnection {
+    pub from: String,
+    pub to: String,
+    pub via: Vec<GridPoint>,
+}
+
+/// The schematic topology of a decoupling-capacitor bank.  A bank is a
+/// parallel circuit, not a visual `block()` container: the two rails and all
+/// their junctions are ordinary electrical wiring.
+#[derive(Debug, Clone, Serialize)]
+pub struct DecouplingRailBank {
+    pub orientation: String,
+    pub capacitor_rotation: i32,
+    pub power_rail: DecouplingRail,
+    pub return_rail: DecouplingRail,
+    pub routed_connections: Vec<RoutedConnection>,
+}
+
 /// Per-`(parent_instance_name, net_name)` decoupling cluster placement
 /// suggestion (§14.5 JSON contract example).
 #[derive(Debug, Clone, Serialize)]
@@ -68,8 +101,15 @@ pub struct ClusterSuggestion {
     pub suggested_edge: String,
     pub suggested_orientation: String,
     pub cap_positions: Vec<(i32, i32)>,
+    /// Capacitors in a horizontal rail bank are vertical symbols, so their
+    /// p1/p2 pins meet the upper/lower rail respectively.
+    pub capacitor_rotation: i32,
     pub shared_taps: BTreeMap<String, SharedTap>,
     pub cap_to_tap_connections: Vec<(String, String)>,
+    /// Complete rail geometry and `via:` hints for an applicable bank.
+    /// `None` means the detector could not resolve a complementary net, so
+    /// emitting a one-legged capacitor would be unsafe.
+    pub rail_bank: Option<DecouplingRailBank>,
     /// Existing `instances{}` entries this suggestion's `shared_taps` +
     /// `cap_to_tap_connections` REPLACE — the manually-wired capacitor(s)
     /// (and their dedicated net taps, when present) that `detect_from_json`
@@ -82,15 +122,9 @@ pub struct ClusterSuggestion {
     /// rework round 3 BLOCKER: a suggestion is a REPLACEMENT for existing
     /// manual wiring, never a pure addition to it).
     pub superseded_instances: Vec<String>,
-    /// t65: optional guidance-only DSL snippet wrapping this suggestion's
-    /// synthesized `cap_positions` instances in a `block(shape: none) {
-    /// instances {...} }` frameless group (t54 group mechanism / t54.1
-    /// frameless variant, `wiki/Specification/BD-BlockDiagram.md` §6.5) —
-    /// decoupling clusters are the primary motivating use case for both.
-    /// `None` when no capacitor was synthesized for this cluster
-    /// (`cap_positions` is empty, e.g. no complementary net resolvable,
-    /// §14.3 MUST). Never applied automatically: the caller/AI agent must
-    /// paste it into the source file itself if desired.
+    /// Deprecated compatibility guidance. A frameless `block()` can own
+    /// relative positions, but it is never a substitute for [`Self::rail_bank`]
+    /// and must not be used as the rendered representation of a bank.
     pub suggested_wrapper: Option<String>,
 }
 

@@ -27,22 +27,17 @@ pub(super) fn edge_dir(direction: &str) -> (f64, f64) {
     }
 }
 
-/// §14.2 "列方向を dir と直交するベクトル perp": Left/Right clusters stack
-/// vertically (`perp = (0,1)`), Top/Bottom clusters stack horizontally
-/// (`perp = (1,0)`).
+/// A rail bank is always a horizontal row of vertical capacitors.  This
+/// gives it the conventional upper-power/lower-return topology regardless of
+/// which edge of the IC caused the suggestion.  The entire row is still
+/// offset outward along `dir`.
 pub(super) fn perp_dir(direction: &str) -> (f64, f64) {
-    match direction {
-        "Left" | "Right" => (0.0, 1.0),
-        "Up" | "Down" => (1.0, 0.0),
-        _ => (0.0, 0.0),
-    }
+    let _ = direction;
+    (1.0, 0.0)
 }
 
-pub(super) fn orientation_for(direction: &str) -> &'static str {
-    match direction {
-        "Left" | "Right" => "vertical",
-        _ => "horizontal",
-    }
+pub(super) fn orientation_for(_direction: &str) -> &'static str {
+    "horizontal"
 }
 
 /// Find the IC component's own centre (`position`) from `layout --json`.
@@ -96,9 +91,7 @@ pub(super) fn cap_position(
     (x.round() as i32, y.round() as i32)
 }
 
-/// §14.2 cap-row placement for a cluster's single synthesized capacitor
-/// slot (`num_caps` fixed at 1, see `suggest::build_cluster_suggestion`'s
-/// doc).
+/// §14.2 cap-row placement for all synthesized capacitors in a rail bank.
 ///
 /// `sibling_index` (§14.1 MAJOR, rework round 2: an IC with multiple
 /// distinct power nets yields one cluster per net, §14.1 "1つのICが複数の
@@ -115,6 +108,7 @@ pub(super) fn cluster_cap_positions(
     suggested_edge: &'static str,
     params: ClusterParams,
     sibling_index: usize,
+    num_caps: usize,
 ) -> Vec<(i32, i32)> {
     let dir = edge_dir(suggested_edge);
     let perp = perp_dir(suggested_edge);
@@ -129,7 +123,6 @@ pub(super) fn cluster_cap_positions(
         f64::from(ic_center.grid_x) + dir.0 * edge_offset + perp.0 * sibling_offset,
         f64::from(ic_center.grid_y) + dir.1 * edge_offset + perp.1 * sibling_offset,
     );
-    let num_caps = 1usize;
     (0..num_caps)
         .map(|n| cap_position(base_point, perp, params.cluster_pitch(), n, num_caps))
         .collect()
@@ -261,23 +254,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_edge_dir_and_perp_dir_are_orthogonal() {
+    fn test_rail_bank_row_direction_is_always_horizontal() {
         for d in ["Left", "Right", "Up", "Down"] {
-            let (ex, ey) = edge_dir(d);
-            let (px, py) = perp_dir(d);
-            assert!(
-                (ex * px + ey * py).abs() < f64::EPSILON,
-                "dir/perp must be orthogonal for {d}"
-            );
+            assert_eq!(perp_dir(d), (1.0, 0.0), "row direction for {d}");
         }
     }
 
     #[test]
-    fn test_orientation_for_left_right_is_vertical() {
-        assert_eq!(orientation_for("Left"), "vertical");
-        assert_eq!(orientation_for("Right"), "vertical");
-        assert_eq!(orientation_for("Up"), "horizontal");
-        assert_eq!(orientation_for("Down"), "horizontal");
+    fn test_orientation_is_horizontal_for_every_ic_edge() {
+        for d in ["Left", "Right", "Up", "Down"] {
+            assert_eq!(orientation_for(d), "horizontal");
+        }
     }
 
     #[test]
