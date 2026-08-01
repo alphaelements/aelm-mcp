@@ -587,6 +587,161 @@ async fn test_mcp_call_apply_mirror() {
     client.cancel().await.expect("cancel");
 }
 
+/// Extract `data.astyle_source` from a group tool's JSON envelope response.
+fn astyle_source_from_tool_result(result: &rmcp::model::CallToolResult) -> String {
+    let text = tool_text(result);
+    let value: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("response is not JSON: {e}: {text}"));
+    value["data"]["astyle_source"]
+        .as_str()
+        .unwrap_or_else(|| panic!("response has no data.astyle_source: {text}"))
+        .to_string()
+}
+
+#[tokio::test]
+async fn test_mcp_call_apply_create_group() {
+    let (client, _server) = setup().await;
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("apply_create_group").with_arguments(
+                serde_json::json!({
+                    "source": rc_source(),
+                    "member_ids": ["R1", "C1"],
+                    "name": "RC_PAIR"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_create_group");
+    assert_eq!(result.is_error, Some(false));
+    let text = tool_text(&result);
+    assert!(text.contains("RC_PAIR"));
+    client.cancel().await.expect("cancel");
+}
+
+#[tokio::test]
+async fn test_mcp_call_apply_create_group_rejects_name_collision() {
+    // Round-trip astyle_source through the real MCP protocol boundary
+    // (JSON-RPC call/response), not just the tool function directly, so the
+    // `astyle_source` parameter's server.rs wiring is exercised too.
+    let (client, _server) = setup().await;
+    let created = client
+        .call_tool(
+            CallToolRequestParams::new("apply_create_group").with_arguments(
+                serde_json::json!({
+                    "source": rc_source(),
+                    "member_ids": ["R1"],
+                    "name": "RC_PAIR"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_create_group");
+    assert_eq!(created.is_error, Some(false));
+    let astyle = astyle_source_from_tool_result(&created);
+
+    let collision = client
+        .call_tool(
+            CallToolRequestParams::new("apply_create_group").with_arguments(
+                serde_json::json!({
+                    "source": rc_source(),
+                    "astyle_source": astyle,
+                    "member_ids": ["C1"],
+                    "name": "RC_PAIR"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_create_group (collision)");
+
+    assert_eq!(
+        collision.is_error,
+        Some(true),
+        "creating a group with a name already in astyle_source must fail"
+    );
+    client.cancel().await.expect("cancel");
+}
+
+#[tokio::test]
+async fn test_mcp_call_apply_ungroup_round_trip() {
+    let (client, _server) = setup().await;
+    let created = client
+        .call_tool(
+            CallToolRequestParams::new("apply_create_group").with_arguments(
+                serde_json::json!({
+                    "source": rc_source(),
+                    "member_ids": ["R1", "C1"],
+                    "name": "RC_PAIR"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_create_group");
+    assert_eq!(created.is_error, Some(false));
+    let astyle = astyle_source_from_tool_result(&created);
+
+    let ungrouped = client
+        .call_tool(
+            CallToolRequestParams::new("apply_ungroup").with_arguments(
+                serde_json::json!({
+                    "source": rc_source(),
+                    "astyle_source": astyle,
+                    "group_name": "RC_PAIR"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_ungroup");
+
+    assert_eq!(
+        ungrouped.is_error,
+        Some(false),
+        "apply_ungroup should succeed when the group exists in astyle_source"
+    );
+    let updated_astyle = astyle_source_from_tool_result(&ungrouped);
+    assert!(
+        !updated_astyle.contains("RC_PAIR"),
+        "removed group name must not remain: {updated_astyle}"
+    );
+    client.cancel().await.expect("cancel");
+}
+
+#[tokio::test]
+async fn test_mcp_call_apply_ungroup_nonexistent_group_is_error() {
+    let (client, _server) = setup().await;
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("apply_ungroup").with_arguments(
+                serde_json::json!({
+                    "source": rc_source(),
+                    "group_name": "GHOST_GROUP"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_ungroup");
+    assert_eq!(result.is_error, Some(true));
+    client.cancel().await.expect("cancel");
+}
+
 #[tokio::test]
 async fn test_mcp_call_apply_add_connection() {
     let (client, _server) = setup().await;

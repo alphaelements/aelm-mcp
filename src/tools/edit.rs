@@ -24,6 +24,27 @@ async fn run_apply(
     source: &str,
     extra: &[&str],
 ) -> CallToolResult {
+    run_apply_with_sidecar(cli, subcommand, source, None, extra).await
+}
+
+/// Like [`run_apply`], but additionally materializes `astyle_source` (when
+/// present) as the sibling `.astyle` file the CLI derives via
+/// `input.with_extension("astyle")` before invoking the subcommand.
+///
+/// Group-construction tools (`apply_create_group` / `apply_ungroup`) operate
+/// on `.astyle`, not `.aelm` — without this, the CLI always sees an empty
+/// sidecar because `run_apply`'s temp `.aelm` has no `.astyle` next to it,
+/// making `apply_ungroup` permanently unable to find any group and
+/// `apply_create_group` unable to compose across calls (round-trip via
+/// `data.astyle_source` is the only way to carry state forward between MCP
+/// calls, since each call is a fresh CLI process on a fresh temp file).
+async fn run_apply_with_sidecar(
+    cli: &AelmCli,
+    subcommand: &str,
+    source: &str,
+    astyle_source: Option<&str>,
+    extra: &[&str],
+) -> CallToolResult {
     let file = match Builder::new().suffix(".aelm").tempfile() {
         Ok(mut f) => {
             if let Err(e) = f.write_all(source.as_bytes()).and_then(|()| f.flush()) {
@@ -35,16 +56,30 @@ async fn run_apply(
     };
 
     let path = file.path().to_string_lossy().into_owned();
+    let astyle_path = std::path::Path::new(file.path()).with_extension("astyle");
+    if let Some(astyle) = astyle_source {
+        if let Err(e) = std::fs::write(&astyle_path, astyle) {
+            return error_result(&CliError::Io(e));
+        }
+    }
+
     let mut args: Vec<&str> = vec![subcommand, &path];
     args.extend_from_slice(extra);
     args.push("--dry-run");
     args.push("--json");
 
-    match cli.run_json(&args, None).await {
+    let result = match cli.run_json(&args, None).await {
         Ok(v) => json_result(&v),
         Err(e) => error_result(&e),
+    };
+
+    if astyle_source.is_some() {
+        // `--dry-run` never writes the sidecar back, but clean up in case a
+        // future change to the CLI subcommand ever does.
+        let _ = std::fs::remove_file(&astyle_path);
     }
-    // `file` drops here, removing the temp file.
+    result
+    // `file` drops here, removing the temp `.aelm` file.
 }
 
 /// `apply_move` — move an instance to `(x, y)` (grid-snapped by the CLI).
@@ -98,4 +133,42 @@ pub async fn apply_delete_connection(
     to_pin: &str,
 ) -> CallToolResult {
     run_apply(cli, "apply-delete-connection", source, &[from_pin, to_pin]).await
+}
+
+/// `apply_create_group` — build a new `.astyle` group from `member_ids`
+/// (any mix of instance / block / net-tap names). Metadata-only edit: never
+/// touches `.aelm`, never triggers a pipeline re-layout. Response envelope
+/// carries the updated `.astyle` text as `data.astyle_source`.
+///
+/// `astyle_source` is the caller's current stylesheet (e.g. carried forward
+/// from a previous `apply_create_group`/`apply_ungroup` response's
+/// `data.astyle_source`), or `None` to start from an empty sheet. Without
+/// it, every call would silently operate against an empty stylesheet and
+/// group creation could never compose across calls.
+pub async fn apply_create_group(
+    cli: &AelmCli,
+    source: &str,
+    astyle_source: Option<&str>,
+    member_ids: &[String],
+    name: &str,
+) -> CallToolResult {
+    let mut extra: Vec<&str> = vec![name];
+    extra.extend(member_ids.iter().map(String::as_str));
+    run_apply_with_sidecar(cli, "apply-create-group", source, astyle_source, &extra).await
+}
+
+/// `apply_ungroup` — remove a named group from `.astyle`. Response envelope
+/// carries the updated `.astyle` text as `data.astyle_source`.
+///
+/// `astyle_source` is the caller's current stylesheet (typically the
+/// `data.astyle_source` returned by the `apply_create_group` call that
+/// built the group being removed); without it there is no group to find,
+/// and `apply_ungroup` would fail on every input.
+pub async fn apply_ungroup(
+    cli: &AelmCli,
+    source: &str,
+    astyle_source: Option<&str>,
+    group_name: &str,
+) -> CallToolResult {
+    run_apply_with_sidecar(cli, "apply-ungroup", source, astyle_source, &[group_name]).await
 }

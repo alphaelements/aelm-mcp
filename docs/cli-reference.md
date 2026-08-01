@@ -422,6 +422,59 @@ aelm apply-delete-connection circuit.aelm R1.p1 R2.p2
 # → Removes: "R1.p1 -> R2.p2" from the connections block
 ```
 
+### apply-create-group — Build a New `.astyle` Group
+
+```
+aelm apply-create-group <INPUT> <NAME> <MEMBER_IDS...>
+```
+
+| Argument | Type | Description |
+|----------|------|-------------|
+| `INPUT` | path | Input `.aelm` file (its co-located `.astyle` file is the one rewritten) |
+| `NAME` | string | New group name; must not collide with an existing group in `.astyle` |
+| `MEMBER_IDS` | string(s), 1+ | Instance / block / net-tap names to include (any mix of the three kinds) |
+
+Resolves each `MEMBER_IDS` entry against the module's instances, block
+instances, and net taps, and appends a new `GroupDef` to the co-located
+`.astyle` file's `groups {}` block (see [style-reference.md §2a](style-reference.md#2a-groups--named-item-groups)).
+Metadata-only edit — `<INPUT>` (`.aelm`) is **never** modified and no
+pipeline re-layout is triggered. Rejects (nonzero exit) when: a member id
+does not resolve to any instance/block/net-tap; a member already belongs
+to another group (nested/overlapping membership is unsupported); or `NAME`
+collides with an existing group name.
+
+**Examples**:
+```bash
+aelm apply-create-group circuit.aelm POWER_RAIL C1 block:INPUT_FILTER net_tap:VDD_TAP
+# → circuit.astyle gains:
+#     groups {
+#         POWER_RAIL: [ C1, block:INPUT_FILTER, net_tap:VDD_TAP ]
+#     }
+```
+
+### apply-ungroup — Remove a Named Group
+
+```
+aelm apply-ungroup <INPUT> <GROUP_NAME>
+```
+
+| Argument | Type | Description |
+|----------|------|-------------|
+| `INPUT` | path | Input `.aelm` file (its co-located `.astyle` file is the one rewritten) |
+| `GROUP_NAME` | string | Group name to remove |
+
+Removes the named `GroupDef` from the co-located `.astyle` file's `groups
+{}` block. Metadata-only edit — `<INPUT>` (`.aelm`) is never modified.
+Any `group_id` an `InteractiveItem` held for this group simply stops
+resolving on the next rebuild (no cascading update). Rejects (nonzero
+exit) when `GROUP_NAME` does not exist.
+
+**Examples**:
+```bash
+aelm apply-ungroup circuit.aelm POWER_RAIL
+# → Removes the POWER_RAIL entry from circuit.astyle's groups {} block
+```
+
 ---
 
 ## §7 Project Configuration

@@ -1,6 +1,6 @@
 # AI .astyle Stylesheet Reference
 
-**Last updated**: 2026-03-25
+**Last updated**: 2026-08-01
 **Japanese version**: [AI-Style-Reference](AI-Style-Reference)
 
 ---
@@ -100,6 +100,98 @@ document. Deleting or renaming a grouped instance/block/net tap through the
 editor's own operations scrubs the group automatically (emitting
 `I_GROUP_001`), so `E_GROUP_001` normally only appears when a stylesheet is
 edited by hand or shared across circuits with diverging content.
+
+### Building and Removing Groups (MCP / CLI)
+
+Two tools construct/dissolve a `groups {}` entry directly, instead of
+hand-editing `.astyle`. Both are metadata-only edits: the `.aelm` circuit
+source is **never** modified and neither triggers a pipeline re-layout.
+
+Both tools take an **optional `astyle_source`** parameter: the caller's
+current stylesheet text. This is what lets calls compose — each MCP call is
+a fresh, stateless `aelm` CLI invocation, so there is no server-side
+stylesheet to accumulate into. To build on an existing sheet (add a second
+group, or remove one you just created), pass the `data.astyle_source` from
+a previous response back in as the next call's `astyle_source`. Omitting it
+starts from an empty stylesheet (`apply_ungroup` will then never find a
+group, since there is nothing to search).
+
+**`apply_create_group`** — build a new group from a list of member ids
+(any mix of instance / block / net-tap names).
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `source` | string | `.aelm` circuit source |
+| `astyle_source` | string, optional | Current `.astyle` text to add the new group to (omit for an empty sheet) |
+| `member_ids` | string[] | Instance / block / net-tap names to include |
+| `name` | string | New group name — must match the `.astyle` identifier syntax (starts with a letter or underscore, then letters/digits/underscores only; no spaces, brackets, or other punctuation) and must not collide with an existing group in `astyle_source` |
+
+Rejects (tool error, source unchanged) when: `name` does not match the
+identifier syntax above (e.g. contains a space, starts with a digit, or
+contains brackets/newlines — an unchecked name would otherwise be written
+verbatim into the `groups {}` block and corrupt `.astyle` so it fails to
+parse on the next call); a member id does not resolve to any
+instance/block/net-tap in the module; a member already belongs to another
+group in `astyle_source` (nested/overlapping group membership is
+unsupported — see `GroupMember` above); or `name` collides with an existing
+group name already present in `astyle_source`.
+
+Example call:
+```json
+{
+  "name": "apply_create_group",
+  "arguments": {
+    "source": "...",
+    "astyle_source": "",
+    "member_ids": ["C1", "block:INPUT_FILTER", "net_tap:VDD_TAP"],
+    "name": "POWER_RAIL"
+  }
+}
+```
+
+Example response (`data.astyle_source`, truncated):
+```json
+{
+  "success": true,
+  "data": {
+    "astyle_source": "groups {\n    POWER_RAIL: [ C1, block:INPUT_FILTER, net_tap:VDD_TAP ]\n}\n"
+  },
+  "diagnostics": []
+}
+```
+
+**`apply_ungroup`** — remove a named group entirely.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `source` | string | `.aelm` circuit source |
+| `astyle_source` | string, optional | Current `.astyle` text containing the group to remove (typically the `data.astyle_source` from the call that created it) |
+| `group_name` | string | Group name to remove |
+
+Rejects (tool error, source unchanged) when `group_name` does not exist in
+`astyle_source` (including when `astyle_source` is omitted, since there is
+then nothing to search). Any `group_id` an `InteractiveItem` held for the
+removed group simply stops resolving on the next rebuild — no cascading
+update is performed.
+
+Example call, removing the group built above:
+```json
+{
+  "name": "apply_ungroup",
+  "arguments": {
+    "source": "...",
+    "astyle_source": "groups {\n    POWER_RAIL: [ C1, block:INPUT_FILTER, net_tap:VDD_TAP ]\n}\n",
+    "group_name": "POWER_RAIL"
+  }
+}
+```
+
+Both tools are thin wrappers over the CLI's `apply-create-group` /
+`apply-ungroup` subcommands (see [cli-reference.md §6.5](cli-reference.md#65-reverse-sync-debug-commands-phase-2)):
+the MCP layer materializes `astyle_source` (when given) as the sibling
+`.astyle` file next to a temp `.aelm`, invokes the CLI subcommand with
+`--dry-run --json`, and returns the resulting `data.astyle_source` — no
+file on disk is ever mutated by an MCP call.
 
 ---
 

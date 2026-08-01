@@ -62,6 +62,17 @@ fn result_text(result: &rmcp::model::CallToolResult) -> String {
         .join("\n")
 }
 
+/// Extract `data.astyle_source` from a group-tool response's JSON envelope.
+fn astyle_source_from_result(result: &rmcp::model::CallToolResult) -> String {
+    let text = result_text(result);
+    let value: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("response is not JSON: {e}: {text}"));
+    value["data"]["astyle_source"]
+        .as_str()
+        .unwrap_or_else(|| panic!("response has no data.astyle_source: {text}"))
+        .to_string()
+}
+
 // ── parse ──────────────────────────────────────────────────────────────────
 
 #[tokio::test]
@@ -805,6 +816,101 @@ async fn test_apply_add_connection() {
 async fn test_apply_delete_connection() {
     let r = tools::edit::apply_delete_connection(&cli(), &rc_source(), "R1.b", "C1.a").await;
     assert!(is_success(&r), "apply_delete_connection should succeed");
+}
+
+#[tokio::test]
+async fn test_apply_create_group() {
+    let member_ids = vec!["R1".to_string(), "C1".to_string()];
+    let r =
+        tools::edit::apply_create_group(&cli(), &rc_source(), None, &member_ids, "RC_PAIR").await;
+    assert!(is_success(&r), "apply_create_group should succeed");
+    let text = result_text(&r);
+    assert!(
+        text.contains("RC_PAIR"),
+        "response should carry the new group name: {text}"
+    );
+}
+
+#[tokio::test]
+async fn test_apply_create_group_unknown_member_is_error() {
+    let member_ids = vec!["GHOST".to_string()];
+    let r = tools::edit::apply_create_group(&cli(), &rc_source(), None, &member_ids, "POWER").await;
+    assert!(
+        !is_success(&r),
+        "apply_create_group with unknown member should report an error"
+    );
+}
+
+#[tokio::test]
+async fn test_apply_create_group_rejects_name_collision_via_mcp() {
+    // Feed the astyle_source from a real apply_create_group call back in, so
+    // the collision check runs against a stylesheet the MCP boundary itself
+    // produced — not a hand-built fixture that could mask a wiring bug.
+    let member_ids = vec!["R1".to_string()];
+    let created =
+        tools::edit::apply_create_group(&cli(), &rc_source(), None, &member_ids, "RC_PAIR").await;
+    assert!(is_success(&created), "apply_create_group should succeed");
+    let astyle = astyle_source_from_result(&created);
+
+    let other_members = vec!["C1".to_string()];
+    let r = tools::edit::apply_create_group(
+        &cli(),
+        &rc_source(),
+        Some(&astyle),
+        &other_members,
+        "RC_PAIR",
+    )
+    .await;
+
+    assert!(
+        !is_success(&r),
+        "apply_create_group must reject a name that already exists in the \
+         supplied astyle_source"
+    );
+}
+
+#[tokio::test]
+async fn test_apply_ungroup_round_trip() {
+    // Feed the astyle_source from a real apply_create_group call into
+    // apply_ungroup and confirm the group is actually gone — this is the
+    // success path that was previously untested at the MCP layer (a
+    // create-then-fail-on-a-different-name test cannot catch a tool that
+    // always operates against an empty stylesheet).
+    let member_ids = vec!["R1".to_string(), "C1".to_string()];
+    let created =
+        tools::edit::apply_create_group(&cli(), &rc_source(), None, &member_ids, "RC_PAIR").await;
+    assert!(is_success(&created), "apply_create_group should succeed");
+    let astyle = astyle_source_from_result(&created);
+    assert!(
+        astyle.contains("RC_PAIR"),
+        "sanity: created astyle should contain the new group: {astyle}"
+    );
+
+    let removed = tools::edit::apply_ungroup(&cli(), &rc_source(), Some(&astyle), "RC_PAIR").await;
+    assert!(
+        is_success(&removed),
+        "apply_ungroup should succeed when the group exists in astyle_source"
+    );
+    let updated_astyle = astyle_source_from_result(&removed);
+    assert!(
+        !updated_astyle.contains("RC_PAIR"),
+        "the removed group name must not remain in the returned astyle_source: {updated_astyle}"
+    );
+}
+
+#[tokio::test]
+async fn test_apply_ungroup_nonexistent_group_is_error() {
+    let member_ids = vec!["R1".to_string(), "C1".to_string()];
+    let created =
+        tools::edit::apply_create_group(&cli(), &rc_source(), None, &member_ids, "RC_PAIR").await;
+    assert!(is_success(&created), "apply_create_group should succeed");
+    let astyle = astyle_source_from_result(&created);
+
+    let r = tools::edit::apply_ungroup(&cli(), &rc_source(), Some(&astyle), "GHOST_GROUP").await;
+    assert!(
+        !is_success(&r),
+        "apply_ungroup on a nonexistent group should report an error"
+    );
 }
 
 // ── generate ───────────────────────────────────────────────────────────────

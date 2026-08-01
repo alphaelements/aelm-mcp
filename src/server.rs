@@ -198,6 +198,33 @@ pub struct ConnectionArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateGroupArgs {
+    /// Aelm circuit source (`.aelm` text).
+    pub source: String,
+    /// Current `.astyle` stylesheet text, if any (e.g. carried forward from
+    /// a previous `apply_create_group`/`apply_ungroup` response's
+    /// `data.astyle_source`). Omit to start from an empty stylesheet.
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+    /// Member ids: any mix of instance / block / net-tap names.
+    pub member_ids: Vec<String>,
+    /// New group name (must not collide with an existing group).
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UngroupArgs {
+    /// Aelm circuit source (`.aelm` text).
+    pub source: String,
+    /// Current `.astyle` stylesheet text containing the group to remove
+    /// (typically the `data.astyle_source` from the call that created it).
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+    /// Group name to remove.
+    pub group_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ScaffoldArgs {
     /// Module name for the generated skeleton.
     pub module: String,
@@ -484,6 +511,36 @@ impl AelmMcpServer {
         Parameters(a): Parameters<ConnectionArgs>,
     ) -> CallToolResult {
         tools::edit::apply_delete_connection(&self.cli, &a.source, &a.from_pin, &a.to_pin).await
+    }
+
+    #[tool(
+        description = "Build a new .astyle group from member_ids (any mix of instance/block/net-tap names). Metadata-only edit: never touches .aelm, never triggers a pipeline re-layout. Pass the current astyle_source (e.g. from a prior call's data.astyle_source) to compose with existing groups; omitted, it starts from an empty stylesheet. Returns the modified .astyle source as data.astyle_source."
+    )]
+    async fn apply_create_group(
+        &self,
+        Parameters(a): Parameters<CreateGroupArgs>,
+    ) -> CallToolResult {
+        tools::edit::apply_create_group(
+            &self.cli,
+            &a.source,
+            a.astyle_source.as_deref(),
+            &a.member_ids,
+            &a.name,
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Remove a named group from .astyle. Metadata-only edit: never touches .aelm. Pass the astyle_source containing the group to remove (e.g. from the apply_create_group call that built it) — without it there is no group to find. Returns the modified .astyle source as data.astyle_source."
+    )]
+    async fn apply_ungroup(&self, Parameters(a): Parameters<UngroupArgs>) -> CallToolResult {
+        tools::edit::apply_ungroup(
+            &self.cli,
+            &a.source,
+            a.astyle_source.as_deref(),
+            &a.group_name,
+        )
+        .await
     }
 
     // ── Generation (Phase 2) ────────────────────────────────────────────
