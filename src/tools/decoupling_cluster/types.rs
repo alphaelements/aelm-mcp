@@ -61,6 +61,19 @@ pub struct SharedTap {
 /// One physical shared rail in a decoupling bank.  The points are grid
 /// coordinates that the applying client must preserve as `via:` waypoints;
 /// they are not decorative lines.
+///
+/// **Coordinate frame: MODULE (world) space, always.** `rail_bank` (and
+/// every `DecouplingRail`/`RoutedConnection` it contains) is generated
+/// independently of [`ClusterSuggestion::suggested_wrapper`] and is meant to
+/// be applied at module scope — as top-level `instances{}` +
+/// module-level `connections{}` — never nested inside a `block(shape:
+/// none) { ... }` body. If the caller instead nests the suggested
+/// capacitors inside a block-local `connections{}` (BD-Layout §14.0.2, t73.5
+/// — `via:` inside a block's own `connections{}` is interpreted in the
+/// block's LOCAL frame, relative to its `place:` origin), these `start` /
+/// `end` / `junctions` / `via` values must be re-expressed as
+/// `world_point - block_origin` first; using them verbatim will route to
+/// the wrong on-canvas position.
 #[derive(Debug, Clone, Serialize)]
 pub struct DecouplingRail {
     pub net_name: String,
@@ -72,6 +85,12 @@ pub struct DecouplingRail {
 /// A normal electrical connection plus the waypoints that make it join a
 /// shared rail.  This stays separate from `cap_to_tap_connections` for
 /// backwards compatibility with callers that only understand endpoint pairs.
+///
+/// **Coordinate frame: MODULE (world) space** — see
+/// [`DecouplingRail`]'s doc comment. `via` is NOT expressed in the same
+/// local frame as [`ClusterSuggestion::suggested_wrapper`]'s child
+/// `place:` values; the two fields must not be mixed into one block-local
+/// `connections{}` body without translating one of them first.
 #[derive(Debug, Clone, Serialize)]
 pub struct RoutedConnection {
     pub from: String,
@@ -125,6 +144,16 @@ pub struct ClusterSuggestion {
     /// Deprecated compatibility guidance. A frameless `block()` can own
     /// relative positions, but it is never a substitute for [`Self::rail_bank`]
     /// and must not be used as the rendered representation of a bank.
+    ///
+    /// **Coordinate frame: BLOCK-LOCAL** — every child `place:` inside the
+    /// generated `block(shape: none) { instances { ... } }` snippet is
+    /// `world_position - min(cap_positions)` (see
+    /// `decoupling_cluster::wrapper::build_shape_none_wrapper`), i.e. the
+    /// opposite frame from [`Self::rail_bank`]'s `DecouplingRail`/
+    /// `RoutedConnection` fields, which stay in MODULE (world) space. Do
+    /// not copy `rail_bank`'s `via:` waypoints verbatim into a
+    /// `connections{}` body nested inside this wrapper block — they must be
+    /// re-based to the block's local origin first (BD-Layout §14.0.2).
     pub suggested_wrapper: Option<String>,
 }
 

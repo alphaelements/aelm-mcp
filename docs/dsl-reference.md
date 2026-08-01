@@ -202,6 +202,34 @@ connections {
 }
 ```
 
+#### `via:` — explicit routing waypoints
+
+Append `via: (x, y), (x, y), ...` to a connection to force the router
+through specific grid points instead of the shortest auto-route:
+
+```aelm
+connections {
+    R1.a -> R2.b via: (5, 4), (5, 10)
+}
+```
+
+**Coordinate frame depends on which `connections {}` block the line is
+in** (t73.5, BD-Layout §14.0.2):
+
+| `connections {}` location | `via:` frame |
+|---|---|
+| Module-level (top-level `module M { connections { ... } }`) | MODULE (world) grid coordinates — the same frame as top-level `place:` |
+| Inside a `block(shape: none) { connections { ... } }` body (§5.6/§5.7) | BLOCK-LOCAL grid coordinates, relative to the owning block's origin — the same frame as that block's own child `place:` values |
+
+Moving a block that owns local wiring moves its `connections {}`
+`via:` waypoints along with it automatically, because they are
+interpreted relative to the block's origin, not fixed in world space.
+A `via:` waypoint copied between the two frames without translating it
+first (subtract/add the block's origin) will route to the wrong
+on-canvas position — see `aelm-mcp`'s `decoupling_cluster`
+`DecouplingRail`/`RoutedConnection` doc comments for a concrete example
+of the two frames that must not be mixed.
+
 ### nets Block (Named Nets & Net Taps)
 
 Declare a named net once and reuse it across many instances instead of
@@ -661,6 +689,36 @@ CLUSTER: block(shape: none, label: "Decoupling") {
 ```
 
 Full spec: `wiki/Specification/BD-BlockDiagram.md` §6.5.
+
+#### Block-local net taps (t73.5)
+
+A `net <NetName>` tap (§4's "nets Block") can be declared inside a
+block's own `instances {}`, exactly like any other nested instance. The
+tap and its `place:` are local to the owning block — moving the block
+carries the tap (and any local `connections {}` wiring it) along with
+it:
+
+```aelm
+IOVDD_DECOUPLING: block(shape: none) {
+    instances {
+        C1: Capacitor(cap: "100nF") place: (0, 0)
+        C2: Capacitor(cap: "100nF") place: (3, 0)
+        V_IOVDD: net IOVDD place: (0, -3)   // block-local power tap
+        G_IOVDD: net GND   place: (0, 3)    // block-local ground tap
+    }
+    connections {
+        V_IOVDD.pin -> C1.p1 via: (0, -1)   // via: also block-local, see §4
+        G_IOVDD.pin -> C1.p2 via: (0, 1)
+    }
+} place: (20, 10)
+```
+
+Before t73.5, a block-local `net ...` tap was silently dropped between
+the AST and IR layers (it never reached layout/render). Block-local
+taps are now retained end-to-end and behave like any other block-local
+child for promote/un-nest purposes (see §5.7 below).
+
+Full spec: `wiki/Specification/BD-Layout.md` §14.0.2.
 
 ---
 
