@@ -721,6 +721,114 @@ async fn test_mcp_call_apply_ungroup_round_trip() {
     client.cancel().await.expect("cancel");
 }
 
+/// Source with two members that both carry an *absolute* `place:` (unlike
+/// `rc_source()`'s `C1`, which is pin-relative and therefore ineligible for
+/// promote — see the IR-layer module doc on `aelm_ir::promote`).
+fn absolute_placed_source() -> String {
+    "part Resistor { pins { a: passive @1 b: passive @2 } }\n\
+     module Demo {\n    \
+         instances {\n        \
+             R1: Resistor place: (0, 0)\n        \
+             R2: Resistor place: (4, 0)\n    \
+         }\n\
+     }\n"
+    .to_string()
+}
+
+#[tokio::test]
+async fn test_mcp_call_apply_promote_group_round_trip() {
+    let (client, _server) = setup().await;
+    let created = client
+        .call_tool(
+            CallToolRequestParams::new("apply_create_group").with_arguments(
+                serde_json::json!({
+                    "source": absolute_placed_source(),
+                    "member_ids": ["R1", "R2"],
+                    "name": "BANK"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_create_group");
+    assert_eq!(created.is_error, Some(false));
+    let astyle = astyle_source_from_tool_result(&created);
+
+    let promoted = client
+        .call_tool(
+            CallToolRequestParams::new("apply_promote_group").with_arguments(
+                serde_json::json!({
+                    "source": absolute_placed_source(),
+                    "astyle_source": astyle,
+                    "group_name": "BANK"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_promote_group");
+
+    assert_eq!(
+        promoted.is_error,
+        Some(false),
+        "apply_promote_group should succeed when the group exists in astyle_source"
+    );
+    let text = tool_text(&promoted);
+    let value: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("response is not JSON: {e}: {text}"));
+    let aelm_source = value["data"]["aelm_source"]
+        .as_str()
+        .expect("data.aelm_source present");
+    assert!(
+        aelm_source.contains("BANK: block(shape: none) {"),
+        "promoted .aelm must contain the new block: {aelm_source}"
+    );
+    assert!(
+        aelm_source.contains("R1: Resistor place: (-2, 0)"),
+        "R1 should be re-anchored relative to the block's centre-based origin: {aelm_source}"
+    );
+    let updated_astyle = value["data"]["astyle_source"]
+        .as_str()
+        .expect("data.astyle_source present");
+    assert!(
+        !updated_astyle.contains("BANK"),
+        "promoted group must be removed from .astyle: {updated_astyle}"
+    );
+    let affected = value["data"]["affected_connections"]
+        .as_array()
+        .expect("data.affected_connections present");
+    assert!(
+        affected.is_empty(),
+        "isolated group has no affected connections: {affected:?}"
+    );
+    client.cancel().await.expect("cancel");
+}
+
+#[tokio::test]
+async fn test_mcp_call_apply_promote_group_missing_group_is_error() {
+    let (client, _server) = setup().await;
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("apply_promote_group").with_arguments(
+                serde_json::json!({
+                    "source": rc_source(),
+                    "group_name": "GHOST_GROUP"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_promote_group");
+    assert_eq!(result.is_error, Some(true));
+    client.cancel().await.expect("cancel");
+}
+
 #[tokio::test]
 async fn test_mcp_call_apply_ungroup_nonexistent_group_is_error() {
     let (client, _server) = setup().await;

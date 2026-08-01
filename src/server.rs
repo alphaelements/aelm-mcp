@@ -225,6 +225,18 @@ pub struct UngroupArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PromoteGroupArgs {
+    /// Aelm circuit source (`.aelm` text).
+    pub source: String,
+    /// Current `.astyle` stylesheet text containing the group to promote
+    /// (typically the `data.astyle_source` from the call that created it).
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+    /// Group name to promote to a `block(shape: none)` instance.
+    pub group_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ScaffoldArgs {
     /// Module name for the generated skeleton.
     pub module: String,
@@ -535,6 +547,22 @@ impl AelmMcpServer {
     )]
     async fn apply_ungroup(&self, Parameters(a): Parameters<UngroupArgs>) -> CallToolResult {
         tools::edit::apply_ungroup(
+            &self.cli,
+            &a.source,
+            a.astyle_source.as_deref(),
+            &a.group_name,
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Promote a named .astyle group to a block(shape: none) instance (one-way, explicit-only — never an implicit side effect of grouping). Rewrites every member's place: from module-world to block-local grid coordinates in .aelm, appends the new block declaration, and removes the group's entry from .astyle. Never rewires ConnectionDefs crossing the new block boundary — inspect data.affected_connections and confirm with the user before calling this if you care about that. Pass the astyle_source containing the group to promote (e.g. from the apply_create_group call that built it). Returns the modified sources as data.aelm_source / data.astyle_source and the affected connections as data.affected_connections."
+    )]
+    async fn apply_promote_group(
+        &self,
+        Parameters(a): Parameters<PromoteGroupArgs>,
+    ) -> CallToolResult {
+        tools::edit::apply_promote_group(
             &self.cli,
             &a.source,
             a.astyle_source.as_deref(),

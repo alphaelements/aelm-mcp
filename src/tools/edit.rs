@@ -172,3 +172,29 @@ pub async fn apply_ungroup(
 ) -> CallToolResult {
     run_apply_with_sidecar(cli, "apply-ungroup", source, astyle_source, &[group_name]).await
 }
+
+/// `apply_promote_group` — promote a named `.astyle` group to a
+/// `block(shape: none)` instance (t74.11, "Promote to local-coordinate
+/// block"). One-way, explicit-only. Response envelope carries both updated
+/// sources (`data.aelm_source`, `data.astyle_source`) and the connections
+/// flagged as crossing the new block boundary (`data.affected_connections`)
+/// — this operation never rewires those connections itself.
+///
+/// `astyle_source` is the caller's current stylesheet (typically the
+/// `data.astyle_source` returned by the `apply_create_group` call that
+/// built the group being promoted); without it there is no group to find.
+pub async fn apply_promote_group(
+    cli: &AelmCli,
+    source: &str,
+    astyle_source: Option<&str>,
+    group_name: &str,
+) -> CallToolResult {
+    run_apply_with_sidecar(
+        cli,
+        "apply-promote-group",
+        source,
+        astyle_source,
+        &[group_name],
+    )
+    .await
+}

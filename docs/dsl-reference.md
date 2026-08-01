@@ -664,6 +664,48 @@ Full spec: `wiki/Specification/BD-BlockDiagram.md` §6.5.
 
 ---
 
+## §5.7 Groups (`.astyle` `groups {}`) and Promote
+
+Groups are a lightweight, non-electrical way to move a set of module-scope items together, persisted in the sidecar `.astyle` file (never in `.aelm`):
+
+```astyle
+groups {
+    IOVDD_DECOUPLING: [ C1, C2, C3 ]
+    ANALOG_FRONTEND: [ U2, R7, block:INPUT_FILTER ]
+}
+```
+
+- Members are instance / block / net-tap names. A bare name means an instance; `block:NAME` and `net_tap:NAME` disambiguate the other two kinds.
+- A group owns **no coordinate frame and no wiring** — member `place:` values stay in module-world coordinates, unchanged by grouping/ungrouping. This is deliberate (see `BD-BlockDiagram.md` §6.5.6): rewriting `place:` on every group action would let the `bind`/`bind(radius: N)` auto-connect search (§5.2.9) silently pick a different pin without any electrical edit.
+- Nested groups (a group containing another group) are not supported.
+
+Build/tear down groups with `apply_create_group` / `apply_ungroup` (see the tool list — both take `source` + optional `astyle_source` and return the updated `.astyle` text as `data.astyle_source`, threaded forward across calls since the MCP server has no persistent session state).
+
+### Promote to local-coordinate block (`apply_promote_group`)
+
+`apply_promote_group` is a **one-way, explicit-only** bridge from a `GroupDef` to a real `block(shape: none)` instance (§5.6's frameless variant) that *does* own a local coordinate frame. Use it when a group actually needs to become a self-contained sub-circuit (e.g. before nesting local wiring inside it), not as a default outcome of grouping.
+
+- Rewrites every member's `place:` from module-world grid coordinates to coordinates local to the new block's origin (the minimum x/y across all members).
+- Appends the new `<GROUP_NAME>: block(shape: none) { instances { ... } }` declaration to `.aelm` and removes the group's entry from `.astyle`.
+- **Never rewires any `ConnectionDef`.** A connection whose endpoints now straddle the new block boundary is left exactly as authored; `data.affected_connections` lists every such connection (`{connection_index, summary}`) so a caller can warn the user before deciding to promote.
+- Requires every member to have an **absolute** `place:` (not pin-relative, not unplaced) — promote fails with a clear error otherwise, rather than guessing a position.
+
+```json
+// apply_promote_group response shape
+{
+  "success": true,
+  "data": {
+    "aelm_source": "... module Demo { instances { BANK: block(shape: none) { instances { C1: ... place: (0, 0) ... } } place: (10, 20) } } ...",
+    "astyle_source": "... (BANK entry removed) ...",
+    "affected_connections": [
+      { "connection_index": 0, "summary": "C1.a -- R1.b" }
+    ]
+  }
+}
+```
+
+---
+
 ## §6 Standard Library Catalog
 
 ### Pin Naming Conventions
