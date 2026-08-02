@@ -52,7 +52,7 @@ pub struct PinRef {
 
 /// A single tap's shared-tap suggestion within a `ClusterSuggestion`
 /// (§14.5 JSON contract: `shared_taps[*]`).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SharedTap {
     pub tap_position: (i32, i32),
     pub bind_radius: f64,

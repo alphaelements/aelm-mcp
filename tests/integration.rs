@@ -1649,15 +1649,12 @@ async fn test_suggest_placement_multi_power_net_clusters_do_not_collide() {
 /// `aelm-mcp`'s stdin-based tools, not something t53.2-t53.4 introduces or
 /// is scoped to fix. Filed as a discovered issue (dev report).
 ///
-/// Ignored (aelm handoff t73.5): `circuits/pochi-dio/mcu.aelm`'s C4 was
-/// manually dragged off-grid to `place: (9, -13)` in the real VS Code GUI,
-/// reproducing a known bug where the rail bank's `via:` waypoints (module
-/// coordinates) do not follow a moved child, and `aelm layout` now fails
-/// with a routing congestion error. The fixture is intentionally left in
-/// this state as t73.5's reproduction case — this test must not be
-/// "fixed" by moving C4 back, only by t73.5 making block-local wiring
-/// follow the child. Re-enable once t73.5 lands.
-#[ignore = "t73.5: circuits/pochi-dio/mcu.aelm C4 intentionally off-grid, reproduces rail-bank via: congestion bug"]
+/// t73.5 landed: the rail bank's `via:` waypoints are now interpreted in
+/// the block's own local coordinate frame and transformed to world-grid at
+/// routing time (`aelm_render::routing::block_local`), so C4's off-grid
+/// `place: (9, -13)` no longer desyncs the bank's rail/via wiring from its
+/// actual on-screen position — `aelm layout` routes this fixture
+/// successfully again.
 #[tokio::test]
 async fn test_suggest_placement_pochi_dio_mcu_e2e() {
     let mcu_path = PathBuf::from(concat!(
@@ -1761,21 +1758,26 @@ async fn test_suggest_placement_pochi_dio_mcu_e2e() {
 /// suggested cluster parent instances/nets should coincide with an instance
 /// name already used by a real net tap in the file (e.g. `G_Y`, `V_C1`,
 /// ...) — cluster parents are always the IC (`U1`), never a tap.
+///
+/// Uses `mcu.aelm`'s real `MCU` module — NOT `modules[0]` (`mcu.aelm`'s
+/// `Power` module comes first in source order; see
+/// `select_matching_module`'s doc comment in `aelm-mcp/src/tools/
+/// decoupling_cluster/extract.rs`) — and walks `block_instances[]`
+/// recursively (t73.5's `IOVDD_DECOUPLING` bank nests `V_IOVDD`/`G_IOVDD`
+/// under its own `net_tap_instances[]`, not the module's top-level
+/// `net_taps[]`).
 fn assert_mcu_suggestions_do_not_conflict_with_existing_taps(
     parse_data: &serde_json::Value,
     suggestions: &[aelm_mcp::tools::decoupling_cluster::ClusterSuggestion],
 ) {
-    let net_tap_names: std::collections::BTreeSet<String> = parse_data
+    let mcu_module = parse_data
         .get("modules")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|m| m.first())
-        .and_then(|m| m.get("net_taps"))
         .and_then(serde_json::Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|t| t.get("name").and_then(serde_json::Value::as_str))
-        .map(ToString::to_string)
-        .collect();
+        .find(|m| m.get("name").and_then(serde_json::Value::as_str) == Some("MCU"))
+        .expect("mcu.aelm must have an MCU module");
+    let net_tap_names = collect_net_tap_names_recursive(mcu_module);
     for s in suggestions {
         assert!(
             !net_tap_names.contains(&s.parent_instance),
@@ -1785,24 +1787,59 @@ fn assert_mcu_suggestions_do_not_conflict_with_existing_taps(
     }
 }
 
+/// Collect every net tap name from `module`'s top-level `net_taps[]` plus
+/// every nested `block_instances[].net_tap_instances[]`, at any nesting
+/// depth (t73.5 block-local net taps).
+fn collect_net_tap_names_recursive(
+    module: &serde_json::Value,
+) -> std::collections::BTreeSet<String> {
+    fn collect_from(container: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
+        for key in ["net_taps", "net_tap_instances"] {
+            out.extend(
+                container
+                    .get(key)
+                    .and_then(serde_json::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|t| t.get("name").and_then(serde_json::Value::as_str))
+                    .map(ToString::to_string),
+            );
+        }
+        for block in container
+            .get("block_instances")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            collect_from(block, out);
+        }
+    }
+    let mut out = std::collections::BTreeSet::new();
+    collect_from(module, &mut out);
+    out
+}
+
 /// §14.3 MUST both-legs-atomic, verified against the real mcu.aelm (rework
 /// round 2 BLOCKER regression): U1's power pins (`iovdd_N`, `dvdd_N`,
 /// `adc_avdd`, `usb_vdd`) are wired through capacitors, but U1's ground
-/// pins (`gnd_N`) are wired straight to `G_MCU` with NO capacitor in
-/// between — this is exactly the "no sibling `DecouplingPin` group" case
-/// `find_complementary_net`'s structural fallback (`resolve_pin_net`) must
-/// resolve. Confirms merged output (ONE suggestion, `VCC_3V3` leg proposes a
-/// `shared_taps` entry, no dangling cap leg) on the real production file,
-/// not just the synthetic fixtures.
+/// pins (`gnd_N`) have NO `connections{}` edge at all — t73.5's
+/// self-contained rail bank resolves them purely via `G_IOVDD`'s `bind
+/// (radius: 33)` (`net_tap_synth`'s radius-based auto-bind, confirmed by
+/// `aelm check --json`'s `I_BIND_001` diagnostics against the real file) —
+/// this is exactly the "no explicit edge, no sibling `DecouplingPin` group"
+/// case `find_complementary_net`'s structural fallback
+/// (`resolve_pin_net_via_bind`) must resolve. Confirms merged output (ONE
+/// suggestion, BOTH legs propose a `shared_taps` entry since `G_IOVDD` is a
+/// real `bind` tap with reportable geometry, no dangling cap leg) on the
+/// real production file, not just the synthetic fixtures.
 ///
-/// `G_MCU` itself is a PLAIN net tap (`net GND place: ...`, no `bind`
-/// modifier — `mcu.aelm:83`), not a `bind` tap, so it has no
-/// `bind_radius`/geometry to report as a `shared_taps` entry (t53.2 rework
-/// round 4 BLOCKER fix: reuse the existing tap verbatim rather than
-/// proposing a second, differently-named `bind` tap that could never
-/// actually bind anything since the pin stays wired to `G_MCU`). The GND
-/// leg is still atomically wired — via `cap_to_tap_connections`'
-/// `{cap}.p2 -> G_MCU.pin` — just without a `shared_taps["GND"]` entry.
+/// (Pre-t73.5, this same fixture's `gnd_N` pins were wired straight to
+/// `G_MCU`, a PLAIN non-`bind` tap with no radius to report — the historical
+/// reason this test once asserted `shared_taps` excluded `"GND"`. t73.5's
+/// rail-bank migration moved `gnd_N`'s real supply from `G_MCU` to
+/// `G_IOVDD`, a `bind` tap, so `shared_taps["GND"]` reporting its geometry
+/// is now the correct, reused-tap behavior — `G_MCU` itself is unrelated to
+/// this cluster and stays untouched.)
 fn assert_mcu_u1_cluster_is_merged_and_both_legs_atomic(
     suggestions: &[aelm_mcp::tools::decoupling_cluster::ClusterSuggestion],
 ) {
@@ -1819,18 +1856,23 @@ fn assert_mcu_u1_cluster_is_merged_and_both_legs_atomic(
         "U1's merged cluster must propose a shared tap for its own net: {:?}",
         u1_cluster.shared_taps
     );
-    assert!(
-        !u1_cluster.shared_taps.contains_key("GND"),
-        "GND leg reuses the pre-existing plain tap G_MCU (no bind_radius to \
-         report), so it must NOT appear in shared_taps: {:?}",
+    assert_eq!(
+        u1_cluster.shared_taps.get("GND"),
+        Some(&aelm_mcp::tools::decoupling_cluster::SharedTap {
+            tap_position: (36, 61),
+            bind_radius: 33.0,
+        }),
+        "GND leg reuses the pre-existing G_IOVDD bind tap verbatim, so its \
+         real geometry (radius 33, matching mcu.aelm's `G_IOVDD: net GND \
+         bind(radius: 33)`) must be reported: {:?}",
         u1_cluster.shared_taps
     );
     assert!(
         u1_cluster
             .cap_to_tap_connections
             .iter()
-            .any(|(_, to)| to == "G_MCU.pin"),
-        "GND leg must still be wired, to the existing G_MCU tap: {:?}",
+            .any(|(_, to)| to == "G_IOVDD.pin"),
+        "GND leg must still be wired, to the existing G_IOVDD tap: {:?}",
         u1_cluster.cap_to_tap_connections
     );
     let p1_caps: std::collections::BTreeSet<&str> = u1_cluster

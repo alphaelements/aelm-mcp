@@ -190,7 +190,15 @@ fn find_complementary_net(
             &design.net_tap_nets,
             edges,
         ) {
-            let laid = find_pin(laid_out_pins, parent_instance, pin_name)?;
+            // `continue`, not `?`: a part-definition pin that has no entry in
+            // `laid_out_pins` (the two indexes come from different sources —
+            // `parts[].pins[]` vs `layout.components[].pins[]`) must only
+            // disqualify THIS candidate pin, never abandon the whole search
+            // and drop the leg. `?` here would return None from the entire
+            // function on the first unplaced candidate.
+            let Some(laid) = find_pin(laid_out_pins, parent_instance, pin_name) else {
+                continue;
+            };
             let edge: &'static str = match laid.direction.as_str() {
                 "Left" => "Left",
                 "Up" => "Up",
@@ -205,6 +213,53 @@ fn find_complementary_net(
                 superseded_capacitor: Vec::new(),
                 superseded_tap_if_separation_ok: Vec::new(),
                 existing_tap,
+            });
+        }
+
+        // Path 3 (t73.5): Path 2 only sees pins with an explicit
+        // `connections{}` edge. A t73.5 self-contained rail bank's IC pins
+        // (e.g. `mcu.aelm`'s `U1.gnd_1`-`gnd_4`) resolve their net PURELY
+        // via `net_tap_synth`'s radius-based auto-bind — no edge names them
+        // at all, so `resolve_pin_net` always returns `None` for them and
+        // this leg would otherwise be dropped entirely (empty
+        // `shared_taps`), even though `aelm check` resolves every one of
+        // them today. Try every complementary-electrical-type net in turn
+        // (mirrors `check_cluster_separation`'s per-net radius match, the
+        // same "nearest bind tap wins" rule the real auto-bind pipeline
+        // uses) before giving up on this pin.
+        for net_name in design
+            .net_electrical_types
+            .iter()
+            .filter(|(_, e)| e.as_str() == complementary_elec)
+            .map(|(net, _)| net.clone())
+        {
+            let Some(existing_tap) = super::detect::resolve_pin_net_via_bind(
+                parent_instance,
+                pin_name,
+                &net_name,
+                &design.existing_bind_taps,
+                laid_out_pins,
+            ) else {
+                continue;
+            };
+            // `continue`, not `?` — see the identical note in Path 2 above.
+            let Some(laid) = find_pin(laid_out_pins, parent_instance, pin_name) else {
+                continue;
+            };
+            let edge: &'static str = match laid.direction.as_str() {
+                "Left" => "Left",
+                "Up" => "Up",
+                "Down" => "Down",
+                _ => "Right",
+            };
+            return Some(ComplementaryNet {
+                net_name,
+                pin_name: pin_name.clone(),
+                pin_pos: laid.world_position,
+                edge,
+                superseded_capacitor: Vec::new(),
+                superseded_tap_if_separation_ok: Vec::new(),
+                existing_tap: Some(existing_tap),
             });
         }
     }

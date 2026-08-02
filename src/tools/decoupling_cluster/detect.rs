@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use super::extract::ElectricalTypeIndex;
+use super::extract::{ElectricalTypeIndex, LaidOutPin};
+use super::separation::{winning_tap_for_pin, BindTapEntry};
+use super::suggest::find_pin;
 
 /// §14.5 point 4 "デカップリング対象ピンの判定基準": an instance/pin pair
 /// counts as a decoupling target when (1) its `electrical_type` is `Power`
@@ -115,6 +117,45 @@ pub(super) fn resolve_pin_net(
     None
 }
 
+/// Resolve a pin's net via an existing `bind` tap's radius, when the pin has
+/// no explicit `connections{}` edge at all — i.e. its net comes purely from
+/// `net_tap_synth::resolve_auto_bindings`' implicit radius-based matching
+/// (BD-Layout §14, `net_tap_synth.rs`), never a wire `resolve_pin_net`'s
+/// edge-adjacency walk can see.
+///
+/// t73.5's rail-bank migration turned `mcu.aelm`'s `U1.gnd_1`-`gnd_4` from
+/// explicitly-wired pins (the OLD `find_complementary_net` Path 2 comment's
+/// "`U1.gnd_N` wired straight to a tap" case) into auto-bind-only pins: no
+/// `connections{}` entry names them at all, so `edges` never contains them
+/// and `resolve_pin_net` alone always returns `None` for the whole rail bank
+/// — `find_complementary_net`'s GND leg then silently disappears (empty
+/// `shared_taps`) even though `V_IOVDD`(radius 48)/`G_IOVDD`(radius 33) DO
+/// resolve every one of those pins at `aelm check` time (confirmed via
+/// `aelm check --json`'s `I_BIND_001` diagnostics against the real file).
+///
+/// Uses the same nearest-tap-wins matching `check_cluster_separation`'s
+/// `winning_tap_for_pin` already implements (§14.1 branch (a)/(d)), so this
+/// mirrors the production auto-bind winner exactly rather than a
+/// re-invented approximation.
+pub(super) fn resolve_pin_net_via_bind(
+    instance_name: &str,
+    pin_name: &str,
+    net_name: &str,
+    existing_bind_taps: &BTreeMap<String, (String, f64)>,
+    laid_out_pins: &[LaidOutPin],
+) -> Option<String> {
+    let target_pin = find_pin(laid_out_pins, instance_name, pin_name)?;
+    let same_net_taps: Vec<BindTapEntry> = existing_bind_taps
+        .iter()
+        .filter(|(_, (net, _))| net == net_name)
+        .filter_map(|(tap_name, (_, radius))| {
+            let tap_pin = find_pin(laid_out_pins, tap_name, "pin")?;
+            Some((tap_name.clone(), tap_pin.world_position, *radius))
+        })
+        .collect();
+    winning_tap_for_pin(target_pin.world_position, &same_net_taps)
+}
+
 /// Find every `(parent_instance, parent_pin)` that is a power/ground pin
 /// directly wired to a capacitor pin (§14.5 point 4: "接続先が Capacitor" —
 /// mirrors `mcu.aelm`'s existing `C1.p1 -> U1.iovdd_1` pattern), and resolve
@@ -202,6 +243,7 @@ pub(super) fn find_decoupling_pins(
 
 #[cfg(test)]
 mod tests {
+    use super::super::types::GridPoint;
     use super::*;
 
     // ── find_decoupling_pins ─────────────────────────────────────────────
@@ -493,6 +535,82 @@ mod tests {
         let net_tap_nets = BTreeMap::new();
         let edges = vec![];
         let net = resolve_pin_net("U1", "vcc", &instance_types, &net_tap_nets, &edges);
+        assert_eq!(net, None);
+    }
+
+    // ── resolve_pin_net_via_bind ─────────────────────────────────────────
+
+    fn laid_out_pin(instance_name: &str, pin_name: &str, x: i32, y: i32) -> LaidOutPin {
+        LaidOutPin {
+            instance_name: instance_name.to_string(),
+            part_name: String::new(),
+            pin_name: pin_name.to_string(),
+            world_position: GridPoint::new(x, y),
+            direction: "Left".to_string(),
+        }
+    }
+
+    #[test]
+    fn test_resolve_pin_net_via_bind_finds_pin_with_no_explicit_edge() {
+        // Mirrors mcu.aelm post-t73.5: U1.gnd_1 has NO connections{} edge at
+        // all (net_tap_synth's auto-bind resolves it purely by radius), so
+        // `resolve_pin_net` alone always returns None for it — this is the
+        // fallback that must still find its net via the existing bind tap's
+        // radius, exactly like `aelm check`'s real auto-bind resolution.
+        let mut existing_bind_taps = BTreeMap::new();
+        existing_bind_taps.insert("G_IOVDD".to_string(), ("GND".to_string(), 33.0));
+        let laid_out_pins = vec![
+            laid_out_pin("G_IOVDD", "pin", 36, 62),
+            laid_out_pin("U1", "gnd_1", 56, 49),
+        ];
+        let net =
+            resolve_pin_net_via_bind("U1", "gnd_1", "GND", &existing_bind_taps, &laid_out_pins);
+        assert_eq!(
+            net,
+            Some("G_IOVDD".to_string()),
+            "U1.gnd_1 must resolve to G_IOVDD via radius match even with zero explicit edges"
+        );
+    }
+
+    #[test]
+    fn test_resolve_pin_net_via_bind_out_of_radius_returns_none() {
+        let mut existing_bind_taps = BTreeMap::new();
+        existing_bind_taps.insert("G_FAR".to_string(), ("GND".to_string(), 5.0));
+        let laid_out_pins = vec![
+            laid_out_pin("G_FAR", "pin", 0, 0),
+            laid_out_pin("U1", "gnd_1", 100, 100),
+        ];
+        let net =
+            resolve_pin_net_via_bind("U1", "gnd_1", "GND", &existing_bind_taps, &laid_out_pins);
+        assert_eq!(
+            net, None,
+            "a pin outside every same-net bind tap's radius must resolve to None"
+        );
+    }
+
+    #[test]
+    fn test_resolve_pin_net_via_bind_ignores_other_net_taps() {
+        // A same-position bind tap on a DIFFERENT net must never win —
+        // `resolve_pin_net_via_bind` is only ever called with the candidate
+        // net already fixed by the caller (mirrors `check_cluster_
+        // separation`'s single-net restriction).
+        let mut existing_bind_taps = BTreeMap::new();
+        existing_bind_taps.insert("V_OTHER".to_string(), ("VCC_3V3".to_string(), 33.0));
+        let laid_out_pins = vec![
+            laid_out_pin("V_OTHER", "pin", 36, 62),
+            laid_out_pin("U1", "gnd_1", 36, 62),
+        ];
+        let net =
+            resolve_pin_net_via_bind("U1", "gnd_1", "GND", &existing_bind_taps, &laid_out_pins);
+        assert_eq!(net, None);
+    }
+
+    #[test]
+    fn test_resolve_pin_net_via_bind_unknown_pin_returns_none() {
+        let existing_bind_taps = BTreeMap::new();
+        let laid_out_pins = vec![];
+        let net =
+            resolve_pin_net_via_bind("U1", "gnd_1", "GND", &existing_bind_taps, &laid_out_pins);
         assert_eq!(net, None);
     }
 }

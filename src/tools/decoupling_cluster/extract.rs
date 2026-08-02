@@ -163,39 +163,78 @@ pub(super) fn extract_electrical_types(parse_data: &Value) -> ElectricalTypeInde
     index
 }
 
+/// Depth-first-walk every `BlockInstance` node under `container` (a module
+/// or a `block_instances[]` entry), invoking `visit` on each node (the
+/// container itself is NOT visited — only its `block_instances[]`
+/// descendants, at every nesting depth).
+///
+/// t73.5 moved a self-contained rail bank's own capacitors, net taps, and
+/// local `via:` wiring off the module's top-level `instances`/`net_taps`/
+/// `connections` arrays and into each `block_instances[]` entry's own
+/// `instances`/`net_tap_instances`/`connections` (`aelm_ir::BlockInstance`,
+/// mirrored verbatim by `aelm parse --json`, confirmed by inspecting real
+/// output against `circuits/pochi-dio/mcu.aelm`'s `IOVDD_DECOUPLING` bank).
+/// Every extractor that reads one of those three module-level arrays must
+/// also walk `block_instances[]` recursively (blocks can nest inside
+/// blocks) or it silently sees zero data for any design that adopted the
+/// self-contained rail bank pattern.
+fn walk_block_instances<'a>(container: &'a Value, visit: &mut impl FnMut(&'a Value)) {
+    let Some(blocks) = container.get("block_instances").and_then(Value::as_array) else {
+        return;
+    };
+    for block in blocks {
+        visit(block);
+        walk_block_instances(block, visit);
+    }
+}
+
 /// Instance name -> part (type) name, from the selected `parse --json`
-/// module's `instances[]` (see [`select_matching_module`]).
+/// module's `instances[]` (see [`select_matching_module`]), plus every
+/// nested `block_instances[].instances[]` (t73.5 block-local part
+/// instances, e.g. `IOVDD_DECOUPLING`'s `C1`-`C5`).
 pub(super) fn extract_instance_types(module: &Value) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
-    let Some(instances) = module.get("instances").and_then(Value::as_array) else {
-        return map;
-    };
-    for inst in instances {
-        if let (Some(name), Some(ty)) = (
-            inst.get("name").and_then(Value::as_str),
-            inst.get("type_name").and_then(Value::as_str),
-        ) {
-            map.insert(name.to_string(), ty.to_string());
+    let mut collect = |container: &Value| {
+        let Some(instances) = container.get("instances").and_then(Value::as_array) else {
+            return;
+        };
+        for inst in instances {
+            if let (Some(name), Some(ty)) = (
+                inst.get("name").and_then(Value::as_str),
+                inst.get("type_name").and_then(Value::as_str),
+            ) {
+                map.insert(name.to_string(), ty.to_string());
+            }
         }
-    }
+    };
+    collect(module);
+    walk_block_instances(module, &mut collect);
     map
 }
 
 /// `net_tap_name -> net_name`, from the selected `parse --json` module's
-/// `net_taps[]` (see [`select_matching_module`]).
+/// `net_taps[]` (see [`select_matching_module`]), plus every nested
+/// `block_instances[].net_tap_instances[]` (t73.5 block-local net taps,
+/// e.g. `IOVDD_DECOUPLING`'s `V_IOVDD`/`G_IOVDD`).
 pub(super) fn extract_net_tap_nets(module: &Value) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
-    let Some(taps) = module.get("net_taps").and_then(Value::as_array) else {
-        return map;
-    };
-    for tap in taps {
-        if let (Some(name), Some(net)) = (
-            tap.get("name").and_then(Value::as_str),
-            tap.get("net").and_then(Value::as_str),
-        ) {
-            map.insert(name.to_string(), net.to_string());
+    let mut collect = |container: &Value| {
+        for key in ["net_taps", "net_tap_instances"] {
+            let Some(taps) = container.get(key).and_then(Value::as_array) else {
+                continue;
+            };
+            for tap in taps {
+                if let (Some(name), Some(net)) = (
+                    tap.get("name").and_then(Value::as_str),
+                    tap.get("net").and_then(Value::as_str),
+                ) {
+                    map.insert(name.to_string(), net.to_string());
+                }
+            }
         }
-    }
+    };
+    collect(module);
+    walk_block_instances(module, &mut collect);
     map
 }
 
@@ -222,30 +261,37 @@ pub(super) fn extract_net_electrical_types(module: &Value) -> BTreeMap<String, S
 /// never compete in `resolve_auto_bindings`' candidate pool (§14.1, mirrors
 /// `net_tap_synth.rs::collect_bind_taps`' `tap.bind?` filter). From the
 /// selected `parse --json` module's `net_taps[]` (see
-/// [`select_matching_module`]).
+/// [`select_matching_module`]), plus every nested
+/// `block_instances[].net_tap_instances[]` (t73.5 block-local bind taps).
 pub(super) fn extract_existing_bind_taps(module: &Value) -> BTreeMap<String, (String, f64)> {
     let mut map = BTreeMap::new();
-    let Some(taps) = module.get("net_taps").and_then(Value::as_array) else {
-        return map;
-    };
-    for tap in taps {
-        let (Some(name), Some(net)) = (
-            tap.get("name").and_then(Value::as_str),
-            tap.get("net").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        let Some(bind) = tap.get("bind").filter(|b| !b.is_null()) else {
-            continue;
-        };
-        let radius = bind
-            .get("Radius")
-            .or_else(|| bind.get("AllInRadius"))
-            .and_then(Value::as_f64);
-        if let Some(radius) = radius {
-            map.insert(name.to_string(), (net.to_string(), radius));
+    let mut collect = |container: &Value| {
+        for key in ["net_taps", "net_tap_instances"] {
+            let Some(taps) = container.get(key).and_then(Value::as_array) else {
+                continue;
+            };
+            for tap in taps {
+                let (Some(name), Some(net)) = (
+                    tap.get("name").and_then(Value::as_str),
+                    tap.get("net").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                let Some(bind) = tap.get("bind").filter(|b| !b.is_null()) else {
+                    continue;
+                };
+                let radius = bind
+                    .get("Radius")
+                    .or_else(|| bind.get("AllInRadius"))
+                    .and_then(Value::as_f64);
+                if let Some(radius) = radius {
+                    map.insert(name.to_string(), (net.to_string(), radius));
+                }
+            }
         }
-    }
+    };
+    collect(module);
+    walk_block_instances(module, &mut collect);
     map
 }
 
@@ -262,24 +308,30 @@ pub(super) fn extract_already_connected_pins(
 }
 
 /// Undirected pin-adjacency edges from the selected `parse --json`
-/// module's `connections[]` (see [`select_matching_module`]):
+/// module's `connections[]` (see [`select_matching_module`]), plus every
+/// nested `block_instances[].connections[]` (t73.5 block-local rail/via
+/// wiring, e.g. `IOVDD_DECOUPLING`'s `V_IOVDD.pin -> C1.p1` rail taps):
 /// `(instance_name, pin_name)` pairs wired directly to one another.
 pub(super) fn extract_connection_edges(
     module: &Value,
 ) -> Vec<((String, String), (String, String))> {
     let mut edges = Vec::new();
-    let Some(connections) = module.get("connections").and_then(Value::as_array) else {
-        return edges;
-    };
-    for conn in connections {
-        let froms = pin_refs(conn.get("from"));
-        let tos = pin_refs(conn.get("to"));
-        for f in &froms {
-            for t in &tos {
-                edges.push((f.clone(), t.clone()));
+    let mut collect = |container: &Value| {
+        let Some(connections) = container.get("connections").and_then(Value::as_array) else {
+            return;
+        };
+        for conn in connections {
+            let froms = pin_refs(conn.get("from"));
+            let tos = pin_refs(conn.get("to"));
+            for f in &froms {
+                for t in &tos {
+                    edges.push((f.clone(), t.clone()));
+                }
             }
         }
-    }
+    };
+    collect(module);
+    walk_block_instances(module, &mut collect);
     edges
 }
 
@@ -298,4 +350,159 @@ fn pin_refs(value: Option<&Value>) -> Vec<(String, String)> {
             Some((instance_name.to_string(), pin_name.to_string()))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A `module` JSON shaped like `aelm parse --json`'s real output for a
+    /// t73.5 self-contained rail bank (`circuits/pochi-dio/mcu.aelm`'s
+    /// `IOVDD_DECOUPLING`): one top-level instance (`U1`) plus one
+    /// `block_instances[]` entry nesting its own `instances`,
+    /// `net_tap_instances`, and `connections` — confirmed against real
+    /// `aelm parse --json` output, not guessed.
+    fn module_with_block_local_bank() -> Value {
+        json!({
+            "instances": [
+                { "name": "U1", "type_name": "RP2350A" }
+            ],
+            "net_taps": [],
+            "connections": [],
+            "block_instances": [
+                {
+                    "name": "IOVDD_DECOUPLING",
+                    "instances": [
+                        { "name": "C1", "type_name": "Capacitor" }
+                    ],
+                    "net_tap_instances": [
+                        {
+                            "name": "V_IOVDD",
+                            "net": "VCC_3V3",
+                            "bind": { "Radius": 48.0 }
+                        },
+                        {
+                            "name": "G_IOVDD",
+                            "net": "GND",
+                            "bind": { "Radius": 33.0 }
+                        }
+                    ],
+                    "connections": [
+                        {
+                            "from": [{ "InstancePin": { "instance_name": "V_IOVDD", "pin_name": "pin" } }],
+                            "to": [{ "InstancePin": { "instance_name": "C1", "pin_name": "p1" } }]
+                        }
+                    ]
+                }
+            ]
+        })
+    }
+
+    #[test]
+    fn test_extract_instance_types_includes_block_local_instances() {
+        let module = module_with_block_local_bank();
+        let types = extract_instance_types(&module);
+        assert_eq!(types.get("U1").map(String::as_str), Some("RP2350A"));
+        assert_eq!(
+            types.get("C1").map(String::as_str),
+            Some("Capacitor"),
+            "block-local instance C1 (nested under block_instances[].instances) must be found"
+        );
+    }
+
+    #[test]
+    fn test_extract_net_tap_nets_includes_block_local_net_taps() {
+        let module = module_with_block_local_bank();
+        let nets = extract_net_tap_nets(&module);
+        assert_eq!(
+            nets.get("V_IOVDD").map(String::as_str),
+            Some("VCC_3V3"),
+            "block-local net tap V_IOVDD (nested under block_instances[].net_tap_instances) \
+             must be found"
+        );
+        assert_eq!(nets.get("G_IOVDD").map(String::as_str), Some("GND"));
+    }
+
+    #[test]
+    fn test_extract_existing_bind_taps_includes_block_local_bind_taps() {
+        let module = module_with_block_local_bank();
+        let taps = extract_existing_bind_taps(&module);
+        assert_eq!(
+            taps.get("V_IOVDD"),
+            Some(&("VCC_3V3".to_string(), 48.0)),
+            "block-local bind tap V_IOVDD must resolve its net + radius"
+        );
+        assert_eq!(taps.get("G_IOVDD"), Some(&("GND".to_string(), 33.0)));
+    }
+
+    #[test]
+    fn test_extract_connection_edges_includes_block_local_connections() {
+        let module = module_with_block_local_bank();
+        let edges = extract_connection_edges(&module);
+        assert!(
+            edges.contains(&(
+                ("V_IOVDD".to_string(), "pin".to_string()),
+                ("C1".to_string(), "p1".to_string())
+            )),
+            "block-local connection V_IOVDD.pin -> C1.p1 (nested under \
+             block_instances[].connections) must be found; got {edges:?}"
+        );
+    }
+
+    #[test]
+    fn test_extract_functions_recurse_into_doubly_nested_block_instances() {
+        // Blocks can nest inside blocks (aelm_ir::BlockInstance.block_instances
+        // is itself recursive) — the walk must not stop at depth 1.
+        let module = json!({
+            "instances": [],
+            "net_taps": [],
+            "connections": [],
+            "block_instances": [
+                {
+                    "name": "OUTER",
+                    "instances": [],
+                    "net_tap_instances": [],
+                    "connections": [],
+                    "block_instances": [
+                        {
+                            "name": "INNER",
+                            "instances": [
+                                { "name": "C_DEEP", "type_name": "Capacitor" }
+                            ],
+                            "net_tap_instances": [],
+                            "connections": []
+                        }
+                    ]
+                }
+            ]
+        });
+        let types = extract_instance_types(&module);
+        assert_eq!(
+            types.get("C_DEEP").map(String::as_str),
+            Some("Capacitor"),
+            "an instance two levels deep inside nested block_instances must still be found"
+        );
+    }
+
+    #[test]
+    fn test_extract_functions_return_empty_for_module_without_block_instances() {
+        // No block_instances key at all (a plain module) must not panic and
+        // must behave exactly as before this change for top-level-only data.
+        let module = json!({
+            "instances": [{ "name": "U1", "type_name": "RP2350A" }],
+            "net_taps": [{ "name": "G1", "net": "GND" }],
+            "connections": []
+        });
+        assert_eq!(
+            extract_instance_types(&module)
+                .get("U1")
+                .map(String::as_str),
+            Some("RP2350A")
+        );
+        assert_eq!(
+            extract_net_tap_nets(&module).get("G1").map(String::as_str),
+            Some("GND")
+        );
+    }
 }

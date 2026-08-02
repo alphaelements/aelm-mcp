@@ -58,7 +58,10 @@ pub type CompatiblePinEntry = (PinRef, GridPoint);
 /// This is the shared "who wins pin `p`" primitive used by both directions
 /// of `check_cluster_separation`'s two-condition AND (§14.1 "対象ピン側" /
 /// "他ピン側").
-fn winning_tap_for_pin(pin_pos: GridPoint, all_bind_taps: &[BindTapEntry]) -> Option<String> {
+pub(super) fn winning_tap_for_pin(
+    pin_pos: GridPoint,
+    all_bind_taps: &[BindTapEntry],
+) -> Option<String> {
     // Branch (a): radius filter.
     let mut candidates: Vec<(f64, &str)> = all_bind_taps
         .iter()

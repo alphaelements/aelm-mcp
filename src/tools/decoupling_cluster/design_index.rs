@@ -22,7 +22,7 @@ pub(super) struct DesignIndex {
     pub(super) electrical_types: BTreeMap<(String, String), String>,
     pub(super) net_tap_nets: BTreeMap<String, String>,
     pub(super) net_electrical_types: BTreeMap<String, String>,
-    existing_bind_taps: BTreeMap<String, (String, f64)>,
+    pub(super) existing_bind_taps: BTreeMap<String, (String, f64)>,
     already_connected: std::collections::BTreeSet<(String, String)>,
 }
 
