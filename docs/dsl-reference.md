@@ -720,6 +720,65 @@ child for promote/un-nest purposes (see §5.7 below).
 
 Full spec: `wiki/Specification/BD-Layout.md` §14.0.2.
 
+#### `pcb:` attribute — PCB scope (t13, unified hierarchy model)
+
+`pcb: "<name>"` marks which physical board an instance or block belongs to, in
+designs that span multiple boards on the same diagram. It is a plain string
+attribute, available on both `instances {}` entries and `block(...)` entries:
+
+```aelm
+module MainBoard {
+    instances {
+        MCU: SomeMcu pcb: "main_board" place: (4, 4)
+    }
+    block_instances {
+        PWR: block(shape: rect, label: "Power") pcb: "power_board" place: (30, 4)
+    }
+}
+```
+
+**Resolution priority** (highest to lowest) — `ModuleDef::effective_pcb_scope_for_block()`:
+
+1. Instance-site `pcb:` specified directly on the instance/block
+2. The block's own `pcb_scope` (for nested blocks referencing themselves)
+3. The nearest ancestor block's `pcb_scope`, walking up the nesting path toward the root
+4. `ModuleDef.pcb_scope` — a module-wide default. There is currently no `.aelm`
+   syntax to set this directly on a `module { }` declaration; it exists as an
+   IR-level fallback field (settable programmatically, e.g. by future tooling)
+
+A block with `module_ref` (a type reference into another module) does **not**
+inherit `pcb_scope` from the referencing site — the referenced module's own
+default applies instead (see `W_BD_302` below).
+
+`pcb:` is entirely optional; omitting it everywhere behaves exactly as before
+(no PCB-scope checks run at all — see `E_BD_300`/`W_BD_301` below).
+
+**`.aproj` `pcb_bindings {}`** maps each `pcb:` scope name to an actual board
+definition file (`.apcb`), for PCB-editor integration:
+
+```
+project {
+    pcb_bindings {
+        main_board:  "boards/main.apcb"
+        power_board: "boards/power.apcb"
+    }
+}
+```
+
+**Related DRC codes** (enforced by `aelm-drc::rules::block_diagram`):
+
+| Code | Severity | Description |
+|------|----------|--------------|
+| `E_BD_300` | Error | A `connections {}` / `bundle_links {}` endpoint directly connects instances/blocks that resolve to *different* `pcb_scope` values, with no connector in between. Only fires when at least one instance/block in the module has a `pcb_scope` set. Endpoints that are module `Port`s (external interface points, not board-level connections) are exempt. |
+| `W_BD_301` | Warning | The `.aproj` has `pcb_bindings` configured, but a `block_instances` entry's effective `pcb_scope` (after applying the resolution priority above) resolves to `None`. |
+| `W_BD_302` | Warning | A `module_ref` block explicitly overrides `pcb_scope`, but the value differs from the referenced module's own default `pcb_scope`. Not an error — the override may be intentional — but flagged for review. |
+
+Boards that must stay physically separate should be linked with a
+`connector()` (`<=>`, see `BD-Connector`) rather than a direct wire, to avoid
+`E_BD_300`.
+
+Full spec: `wiki/Specification/BD-BlockDiagram.md` §14.4–§14.6.
+
 ---
 
 ## §5.7 Groups (`.astyle` `groups {}`) and Promote
