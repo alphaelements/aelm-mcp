@@ -122,6 +122,7 @@ the row does not itself close the gap.
 | `parts info --from`, `symbols list --scan-project`, `symbols info --from` | MCP args structs (`PartInfoArgs`, `CategoryArgs`, `NameArgs`) have no `from`/`scan_project` field | Library-authoring workflows that need to inspect an unpublished `.alib` file must use the CLI |
 | `check --strict-feature-version` | `validate` MCP tool always runs `aelm check --stdin --json` with no way to pass this flag | The lefthook pre-push strict-mode check is CLI-only, which is fine for a CI gate but means MCP `validate` cannot reproduce the exact gate an agent's push will hit |
 | `pipeline` | Not a real gap — every stage (`parse`/`check`/`render`) already has an MCP tool; `pipeline` exists purely as a same-process perf optimization (Issue #210) with no capability of its own | Documented here so `check-cli-mcp-parity.sh` does not flag it as a false-positive gap |
+| `generate-bench-fixture` | Not a real gap — a dev/CI-only tool (t97) that synthesizes a synthetic benchmark circuit fixture for the L6 perf-bench harness (`scripts/bench-smoke.sh`, `aelm_render::bench_fixture_gen`); it has no circuit-design use case and is intentionally not exposed as an MCP tool | Documented here so `check-cli-mcp-parity.sh` does not flag it as a false-positive gap |
 
 ## §4 GUI-only capabilities (no CLI/MCP equivalent)
 
