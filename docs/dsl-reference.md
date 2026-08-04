@@ -127,21 +127,10 @@ module Amp {
 ```
 
 A scoped `routing {}` path like `"STAGE/FB"` targets exactly the `FB` net
-declared inside block `STAGE` for the **`scope:` axis**, leaving a same-named
-net in a sibling block untouched (verifiable via `aelm parse --json`).
-
-**Mode-axis ambiguity guard.** The `scope:` axis always resolves precisely
-to the exact declaration point named by the path. The `mode:` axis cannot:
-the router (`NetStyleOverrides`) only ever looks a mode override up by bare
-net name, with no way to know which container it came from. So when a
-scoped-path declaration's leaf name (e.g. the `FB` in `"STAGE/FB"`) is NOT
-unique across the whole module — another net sharing that same bare name
-exists anywhere else, module-level or in a different block — the `mode:`
-half of that declaration is **not applied** and a
-`W_ROUTING_NET_OVERRIDE_002` warning diagnostic is produced instead
-(`scope:` on the same declaration still applies normally). Rename the net so
-its leaf name is unique, or use a bare-name path if the mode override is
-meant to apply to every net sharing that name.
+declared inside block `STAGE` for **both the `scope:` and `mode:` axes**,
+leaving a same-named net in a sibling block (or at module level) untouched
+(verifiable via `aelm parse --json` for `scope:`, and `aelm layout --json`'s
+`routing.wires`/`routing.labels` for `mode:`).
 
 A block-local net has its own electrical namespace: a reference to `FB` from
 the same block's `connections { ... }` resolves to `PinRef::Net("FB")` and
@@ -153,10 +142,30 @@ own doc comment — to qualify a bare `PinRef::Net` reference by its owning
 block path before grouping/union-find). Two sibling blocks each declaring a
 `local` net named `FB` stay isolated as two separate electrical nets
 (verifiable via `aelm analyze connectivity`: each reports its own fan-out,
-they do not merge), and a scoped **`mode:`** override
-(`net "STAGE/FB" { mode: label }`) applies correctly whenever `FB`'s leaf
-name is unique across the module (see the ambiguity guard above for the case
-where it is not).
+they do not merge). `.aproj routing {}` overrides resolve both axes through
+that same `BareNetResolver` (`aelm-ir::net_override::apply_net_overrides`),
+so a scoped **`mode:`** override (`net "STAGE/FB" { mode: label }`) applies
+correctly to exactly the block-local `FB` net, REGARDLESS of whether a
+same-named `FB` exists elsewhere in the module — the two resolve to distinct
+canonical keys (`"STAGE/FB"` vs the sibling's/module's own key) and never
+collide.
+
+**Mode-axis ambiguity guard.** A `mode:` override is only withheld — with a
+`W_ROUTING_NET_OVERRIDE_002` warning diagnostic instead (`scope:` on the
+same declaration still applies normally) — when the declaration's resolved
+canonical key genuinely COLLIDES with another net's own canonical key. This
+happens by design for `scope: global` nets, since `Global` scope always
+resolves to the bare name regardless of declaration depth: if both `"FB"`
+and `"STAGE/FB"` are declared `scope: global`, they both resolve to the
+identical key `"FB"` and the guard fires. Two `Local`/`Hierarchical`-scope
+nets sharing only a bare leaf name (e.g. a module-level `FB` and a
+`STAGE/FB`, both otherwise default-scoped) do NOT collide and never trigger
+this guard — see the block-local paragraph above.
+
+**No-match diagnostic.** A `routing {}` declaration whose `path` matches no
+`NetDef` anywhere in the module (a typo, or a net that was renamed/removed)
+produces a `W_ROUTING_NET_OVERRIDE_001` warning diagnostic — the override is
+never silently dropped.
 
 ### use Statements (Imports)
 
