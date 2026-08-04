@@ -36,6 +36,25 @@ Warning rules flag conditions that may be intentional but deserve review.
 | DRC-W004 | Warning | NoConnect pin has connections | Pin marked `no_connect` but has wires |
 | DRC-W005 | Warning | Case-similar labels | Labels differ only in case (e.g., `vcc` vs `VCC`) |
 | DRC-W006 | Warning | Missing parameter value | Required parameter has no value and no default |
+| DRC-W007 | Warning | Wire crosses a foreign pin stub | A wire crosses a pin stub it does not itself originate from — only detected with `aelm check --include-geometry` (see below) |
+
+### DRC-W007: opt-in geometry check
+
+Unlike every other rule in this document, `DRC-W007` cannot be evaluated at
+the IR level — it needs the fully resolved layout and routing geometry (pin
+tip coordinates, wire segment paths), which only exists after layout and
+routing have run. Because building that artifact is strictly more expensive
+than plain IR-level DRC, it does **not** run in the default `aelm check` (or
+the `check_drc_project` / `validate` MCP tools, which wrap it):
+
+```
+aelm check --include-geometry circuit.aelm
+```
+
+Internally this merges `aelm analyze geometry`'s `pin-wire-crossing` L2
+checker findings into the DRC diagnostic output as `DRC-W007`. It cannot be
+toggled through the `drc {}` `.aproj` block — `--include-geometry` is the
+only switch.
 
 ## DRC Suppression
 
