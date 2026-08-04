@@ -46,6 +46,118 @@ module ModuleName {
 | `.astyle` | Stylesheet | Layout customization |
 | `.aproj` | Project config | Grid settings, routing config, etc. |
 
+### `.aproj` routing {} — Per-Net Scope/Mode Overrides (t113, v0.7.0+)
+
+The project-level `routing {}` block (in a `.aproj` file) accepts repeatable
+`net "<name>" { ... }` sub-blocks that override how one specific net is
+resolved, alongside its existing flat fields (`mode`, `max_crossings`,
+`power_nets`, `gnd_nets`, ...):
+
+```aproj
+project {
+    name: "my-project"
+    routing {
+        power_nets: label
+        gnd_nets: label
+
+        net "D0" {              // bare net name: applies wherever "D0" appears
+            scope: hierarchical  // local | hierarchical | global (default: local)
+            mode: label           // wire | label | bus | auto (default: auto)
+        }
+
+        net "AMP/CLK" {         // HIERARCHY_SEP-scoped path
+            scope: hierarchical  // disambiguates WHICH declaration of "CLK" this targets
+        }
+    }
+}
+```
+
+Both `scope:` and `mode:` are optional per `net "<name>" {}` block — omitting
+one leaves that axis untouched (its existing DSL-authored value, or the
+default). These are two **separate axes** and must not be confused:
+
+- **`scope:`** (`local` | `hierarchical` | `global`) governs **net identity /
+  electrical merging** across module and block boundaries — whether two nets
+  with the same name in different containers merge into one electrical net.
+  `local` (default) keeps every declaration fully isolated; `hierarchical`
+  propagates exactly one level up to the immediate parent; `global` merges
+  design-wide by bare name regardless of depth.
+- **`mode:`** (`wire` | `label` | `bus` | `auto`) governs only **how an
+  already-resolved net is drawn** — the same knob `power_nets:`/`gnd_nets:`
+  already control for the power/ground net classes, now available per
+  individual net.
+
+**The `<name>` addressing convention** — reuses the existing `/`
+(`HIERARCHY_SEP`) hierarchy-path convention used throughout the IR, rather
+than inventing a second addressing scheme:
+
+- A **bare name** (`"D0"`) applies wherever that exact net name appears.
+  Sufficient for `global`-scope declarations and for any uniquely-named
+  `local` net.
+- A **scoped path** (`"AMP/D0"`) identifies one specific declaration
+  point — required for `hierarchical` declarations, since the same leaf name
+  may be declared at multiple hierarchy points with different scopes.
+
+User-authored net and instance identifiers may never themselves contain
+`/` — the grammar rejects it structurally (`identifier`/`net_name` only
+admit `ASCII_ALPHA`/`ASCII_ALPHANUMERIC`/`_`, plus a leading `+`/`-` sigil
+for net names) — so a `/`-scoped path in `routing {}` can never collide
+with a real user-authored name.
+
+**Block-local `nets {}`**: a `block(...) { ... }` body may declare its own
+`nets { ... }` block, exactly like a module's top-level `nets {}`:
+
+```aelm
+module Amp {
+    stereotype: block_diagram
+    instances {
+        STAGE: block(shape: none) {
+            nets {
+                FB: passive          // local to this block by default
+            }
+            instances {
+                R1: Resistor place: (0, 0)
+            }
+            connections {
+                R1.p1 -> FB
+            }
+        } place: (10, 10)
+    }
+}
+```
+
+A scoped `routing {}` path like `"STAGE/FB"` targets exactly the `FB` net
+declared inside block `STAGE` for the **`scope:` axis**, leaving a same-named
+net in a sibling block untouched (verifiable via `aelm parse --json`).
+
+**Mode-axis ambiguity guard.** The `scope:` axis always resolves precisely
+to the exact declaration point named by the path. The `mode:` axis cannot:
+the router (`NetStyleOverrides`) only ever looks a mode override up by bare
+net name, with no way to know which container it came from. So when a
+scoped-path declaration's leaf name (e.g. the `FB` in `"STAGE/FB"`) is NOT
+unique across the whole module — another net sharing that same bare name
+exists anywhere else, module-level or in a different block — the `mode:`
+half of that declaration is **not applied** and a
+`W_ROUTING_NET_OVERRIDE_002` warning diagnostic is produced instead
+(`scope:` on the same declaration still applies normally). Rename the net so
+its leaf name is unique, or use a bare-name path if the mode override is
+meant to apply to every net sharing that name.
+
+A block-local net has its own electrical namespace: a reference to `FB` from
+the same block's `connections { ... }` resolves to `PinRef::Net("FB")` and
+goes through the same `NetScope` resolution as a module-top-level net
+(`instance_convert.rs::convert_block_instance` threads the block's own
+`nets {}` names into connection expansion, and `aelm-drc::net_map` /
+`aelm-render::routing::block_local` share one `BareNetResolver` — see its
+own doc comment — to qualify a bare `PinRef::Net` reference by its owning
+block path before grouping/union-find). Two sibling blocks each declaring a
+`local` net named `FB` stay isolated as two separate electrical nets
+(verifiable via `aelm analyze connectivity`: each reports its own fan-out,
+they do not merge), and a scoped **`mode:`** override
+(`net "STAGE/FB" { mode: label }`) applies correctly whenever `FB`'s leaf
+name is unique across the module (see the ambiguity guard above for the case
+where it is not).
+
 ### use Statements (Imports)
 
 ```aelm
