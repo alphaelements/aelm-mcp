@@ -167,6 +167,47 @@ this guard — see the block-local paragraph above.
 produces a `W_ROUTING_NET_OVERRIDE_001` warning diagnostic — the override is
 never silently dropped.
 
+### `.aproj` routing {} — `label_group_auto_detect` (t115, v0.7.0+)
+
+```aproj
+project {
+    name: "my-project"
+    routing {
+        label_group_auto_detect: true   // default: false (opt-in)
+        bus_min_width: 3                // minimum members per label group
+    }
+}
+```
+
+When enabled, sequentially-named, **same-scope** nets that resolved to net
+labels (e.g. `D0`..`D7`, or block-local `AMP/D0`..`AMP/D7`) are consolidated
+into a single trunk line with one tap per signal, instead of N separate
+floating labels. Each member keeps its own visible net label.
+
+- **Opt-in by design.** Defaults to `false`. It is a **separate** flag from
+  `bus_auto_detect` (which governs the unrelated `detect_buses` heuristic);
+  setting one does not affect the other.
+- **Different scopes never merge.** `AMP/D0..D7` and `FILT/D0..D7` form two
+  independent groups, matching the `NetScope` electrical-identity boundary.
+- **Power and ground nets are never consolidated**, whether classified by a
+  declared `electrical_type` in `nets {}` or by name pattern. Distinct rails
+  such as `VCC_1`/`VCC_2`/`VCC_3` therefore keep their individual identity
+  labels even with this flag on.
+- **Wire-mode nets are unaffected** — only nets that already resolved to
+  label rendering are eligible.
+- **Known limitation (t115):** the `aelm` CLI (`render`/`layout`/`check`)
+  does not yet apply this field from a discovered `.aproj` — only
+  `net "<name>" {}` overrides are read there. It is honored on the
+  VSCode-extension / WASM path.
+- **Known limitation (t115): the synthesized trunk/tap geometry is
+  obstacle-blind.** The trunk and tap lines are straight lines derived
+  purely from member pin coordinates — they do not route around component
+  bodies or other wires the way every other wire in the pipeline does. On
+  a dense layout this can visually overlap a part or another wire.
+  Post-routing validation catches this as a *warning* diagnostic, not a
+  hard error, so review the diagnostics after every render with this flag
+  enabled — a clean-looking render is not automatically guaranteed.
+
 ### use Statements (Imports)
 
 ```aelm
