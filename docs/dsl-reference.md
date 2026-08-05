@@ -195,10 +195,28 @@ floating labels. Each member keeps its own visible net label.
   labels even with this flag on.
 - **Wire-mode nets are unaffected** — only nets that already resolved to
   label rendering are eligible.
-- **Known limitation (t115):** the `aelm` CLI (`render`/`layout`/`check`)
-  does not yet apply this field from a discovered `.aproj` — only
-  `net "<name>" {}` overrides are read there. It is honored on the
-  VSCode-extension / WASM path.
+- **The `aelm` CLI (`render`/`layout`/`check`/`analyze geometry`) applies
+  this field from a discovered `.aproj`**, same as every other
+  `routing {}` setting — no separate CLI flag needed.
+- **Requires row-aligned (or column-aligned) placement — the default
+  force-directed layout usually does NOT qualify.** A candidate group is
+  only consolidated if its members' pins are all of (a) within a bounded
+  bounding-box spread, (b) fall into a small, fixed number of distinct
+  rows along the axis perpendicular to the trunk (e.g. a 2-row bus, not a
+  ring/star radiating outward from a component), and (c) spread far enough
+  along the trunk axis to be worth a shared trunk at all — a group whose
+  columns sit no further apart than its own rows already are gains nothing
+  from consolidation (the trunk plus its taps would add more ink than the
+  individual labels they replace), so it is rejected with its own distinct
+  diagnostic. The default layout
+  engine has no notion of "these nets belong to one bus group", so it
+  commonly scatters same-pattern nets around a component in a
+  radially-symmetric shape that fails this check — give the group's
+  instances explicit `place:` coordinates laid out as parallel rows/columns
+  if you want it to actually consolidate. A group that fails this check is
+  never silently dropped: it produces a `Warning`-severity routing
+  diagnostic naming the group and the measured value vs. the limit it
+  exceeded, and its members keep rendering as ordinary individual labels.
 - **Known limitation (t115): the synthesized trunk/tap geometry is
   obstacle-blind.** The trunk and tap lines are straight lines derived
   purely from member pin coordinates — they do not route around component
@@ -207,6 +225,14 @@ floating labels. Each member keeps its own visible net label.
   Post-routing validation catches this as a *warning* diagnostic, not a
   hard error, so review the diagnostics after every render with this flag
   enabled — a clean-looking render is not automatically guaranteed.
+- **The trunk renders dashed, distinguishing it from a genuine
+  `mode: bus` net.** A label group's trunk bundles several electrically
+  DISTINCT member nets (e.g. `D0`..`D7`) into one visual line purely for
+  compact drawing — it is never one real connected net. To avoid reading
+  as a short circuit, the trunk (and its tap segments) render with a
+  dashed stroke, and tap/trunk intersections never receive a junction dot
+  (a filled dot would falsely assert the members are electrically joined).
+  A real `mode: bus` net is unaffected and still renders as a solid line.
 
 ### use Statements (Imports)
 
