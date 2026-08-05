@@ -142,7 +142,18 @@ own doc comment — to qualify a bare `PinRef::Net` reference by its owning
 block path before grouping/union-find). Two sibling blocks each declaring a
 `local` net named `FB` stay isolated as two separate electrical nets
 (verifiable via `aelm analyze connectivity`: each reports its own fan-out,
-they do not merge). `.aproj routing {}` overrides resolve both axes through
+they do not merge).
+
+The owner-qualified canonical name is user-visible. A local `FB` declared in
+block `STAGE` is reported as `STAGE/FB` in `aelm layout --json` under both
+`routing.wires[].net_name` and `routing.labels[].net_name`; label-mode canvas
+text uses the same string. MCP or WebView operations that take a rendered net
+name, including `get_connections_for_net` and delete-connection-by-net, must
+therefore receive `STAGE/FB`, not the bare leaf `FB`. Qualification changes
+identity, not electrical classification: `STAGE/GND: ground` and
+`STAGE/VCC: power` retain ground/power rendering behavior.
+
+`.aproj routing {}` overrides resolve both axes through
 that same `BareNetResolver` (`aelm-ir::net_override::apply_net_overrides`),
 so a scoped **`mode:`** override (`net "STAGE/FB" { mode: label }`) applies
 correctly to exactly the block-local `FB` net, REGARDLESS of whether a
