@@ -245,6 +245,42 @@ floating labels. Each member keeps its own visible net label.
   (a filled dot would falsely assert the members are electrically joined).
   A real `mode: bus` net is unaffected and still renders as a solid line.
 
+### `.aproj` routing {} — `router_profile` (t130.4/t148, v0.7.0+)
+
+```aproj
+project {
+    name: "my-project"
+    routing {
+        router_profile: legacy_sequential_astar   // default
+        // router_profile: directional_sequential_astar   // alternative implemented backend
+    }
+}
+```
+
+Selects which router backend algorithm routes this project's nets.
+
+- **Default: `legacy_sequential_astar`** — the current production router
+  (sequential per-net A* with deferred retry and bounded rip-up). Every
+  `.aproj` without an explicit `router_profile:` key routes exactly as
+  before this field existed.
+- **Five registered tokens, two implemented.** `legacy_sequential_astar` and
+  `directional_sequential_astar` (t148 — directional A* with staged margin
+  expansion, pin-granular foreign-tip exemption, and
+  `SearchKey{point, incoming_direction}` keying) both have real backends as
+  of t148. `negotiated_astar`, `wavefront_negotiated`, and `dijkstra_oracle`
+  are reserved names for future backends — they parse successfully (this is
+  a stable DSL surface) but routing a project that selects one of them fails
+  with a configuration error (no silent fallback to
+  `legacy_sequential_astar`).
+- **Unrecognized value is diagnosed, not silently ignored.** A typo'd
+  `router_profile` value (anything other than the five tokens above) emits a
+  `Warning` diagnostic and keeps the default (`legacy_sequential_astar`) —
+  it does not fail the parse.
+- **Router-selection telemetry** (which profile actually ran, its tuning
+  revision, and how it terminated) is reported in `aelm layout --json`'s
+  `routing.router_telemetry` field, so a caller can confirm which backend
+  produced a given result.
+
 ### use Statements (Imports)
 
 ```aelm
