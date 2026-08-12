@@ -76,6 +76,11 @@ which is what must be compared against the CLI's exit-code-derived
 | `apply-promote-group` | `apply_promote_group` | |
 | `lib validate` | `validate_library` | |
 | `lib compile --to-aelm` (SVG → symbol only) | `compile_svg_to_symbol` | See §3 for the other `lib compile` conversion directions |
+| `lib search` (with `--kind part`) | `search_libraries` | Local catalog only; read-only |
+| `lib info` (with `--kind part`) | `get_library_info` | Local catalog only; includes immutable locators |
+| `lib fetch` | `fetch_libraries` | Explicit side effect: may write lock/cache and use the network |
+| `lib search` (with `--kind module`) | `search_modules` | Local catalog only; read-only |
+| `lib info` (with `--kind module`) | `get_module` | Local catalog only; includes definition and dependency metadata |
 
 ## §2 MCP-only capabilities (no CLI equivalent — intentional, not a gap)
 
@@ -95,6 +100,7 @@ facing conveniences.
 | `evaluate_calc` | Evaluate a `calcs {}` block's formulas standalone |
 | `suggest_circuit_pattern` | Query the embedded circuit-pattern library |
 | `find_similar_circuits` | Rank candidate circuits by topological similarity |
+| `instantiate_module` | Produce an `instances {}` source line from an already-imported module definition; never fetches or writes files |
 | `get_dsl_reference` | Serve this repo's `docs/*.md` reference set |
 | `design_circuit`, `review_circuit`, `debug_drc`, `select_parts`, `learn_aelm`, `explain_circuit`, `interactive_design` (prompts) | Guided agent workflows, not circuit operations |
 
@@ -117,6 +123,8 @@ the row does not itself close the gap.
 | `apply-note-lock` | No MCP tool | |
 | `apply-note-delete` | No MCP tool | The 5 `apply-note-*` commands (#189 follow-up) have zero MCP coverage — an MCP-only agent cannot manipulate notes at all beyond what `apply_create_group`/etc. touch incidentally |
 | `lib compile` (`--to-json`, `.alib`⇄JSON conversion) | `compile_svg_to_symbol` only covers SVG → `.alib symbol {}`; the reverse and `.alib`⇄JSON directions are not exposed | Library-authoring round-trips need the CLI directly |
+| `lib update` | No MCP update tool; agents can use explicit `fetch_libraries` for initial/locked resolution only | Version-changing selection remains a deliberate CLI operation |
+| `lib list` | No MCP lock-list tool; search/info expose catalog discovery and a project lock marker | Low impact: agents can inspect a known ID without mutating state |
 | `fmt --check` | `format` MCP tool always returns the reformatted text; there is no MCP way to ask "is this already formatted?" without diffing the result client-side | Minor — the information is derivable, but not as a single call |
 | `symbols render --params`, `symbols info --params` | `render_symbol`/`get_symbol_info` MCP tools take only `name` (see `NameArgs`, `aelm-mcp/src/server.rs`) | Parametric symbols (e.g. `op_amp` with `left`/`right` pin counts) cannot be rendered/inspected with non-default params via MCP |
 | `parts info --from`, `symbols list --scan-project`, `symbols info --from` | MCP args structs (`PartInfoArgs`, `CategoryArgs`, `NameArgs`) have no `from`/`scan_project` field | Library-authoring workflows that need to inspect an unpublished `.alib` file must use the CLI |

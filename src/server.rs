@@ -322,6 +322,60 @@ pub struct SvgArg {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CatalogSearchArgs {
+    /// Case-insensitive stable-ID query.
+    pub query: String,
+    /// Local immutable `index-v1.json` catalog. Read-only tools never fetch it.
+    pub catalog: String,
+    /// Optional project `.aproj`; its existing lock is displayed only.
+    #[serde(default)]
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CatalogInfoArgs {
+    /// Stable public part or module ID.
+    pub id: String,
+    /// Local immutable `index-v1.json` catalog. Read-only tools never fetch it.
+    pub catalog: String,
+    /// Optional project `.aproj`; its existing lock is displayed only.
+    #[serde(default)]
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct FetchLibrariesArgs {
+    /// Project `.aproj` file to resolve; this operation can write its adjacent lockfile.
+    pub project: String,
+    /// Local immutable `index-v1.json` catalog used for explicit resolution.
+    pub catalog: String,
+    /// Optional CLI Git-cache root override.
+    #[serde(default)]
+    pub cache_dir: Option<String>,
+    /// Forbid network access and use already cached immutable objects only.
+    #[serde(default)]
+    pub offline: bool,
+    /// Refuse any resolution that would modify the existing lockfile.
+    #[serde(default)]
+    pub locked: bool,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InstantiateModuleArgs {
+    /// New local instance identifier, for example `DEC1`.
+    pub instance: String,
+    /// Imported module definition identifier from `get_module` metadata.
+    pub definition: String,
+    /// Instance X coordinate in grid units.
+    pub x: f64,
+    /// Instance Y coordinate in grid units.
+    pub y: f64,
+    /// Optional clockwise rotation in degrees (default 0).
+    #[serde(default)]
+    pub rotation: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct DiffArgs {
     /// The "before" circuit source.
     pub before: String,
@@ -668,6 +722,66 @@ impl AelmMcpServer {
     #[tool(description = "Compile SVG artwork into an Aelm symbol block.")]
     async fn compile_svg_to_symbol(&self, Parameters(a): Parameters<SvgArg>) -> CallToolResult {
         tools::library::compile_svg_to_symbol(&self.cli, &a.svg).await
+    }
+
+    #[tool(
+        description = "Search a local public part catalog by stable ID. Read-only: no network access and no file writes."
+    )]
+    async fn search_libraries(
+        &self,
+        Parameters(a): Parameters<CatalogSearchArgs>,
+    ) -> CallToolResult {
+        tools::library::search_libraries(&self.cli, &a.query, &a.catalog, a.project.as_deref())
+            .await
+    }
+
+    #[tool(
+        description = "Get immutable version, locator, and dependency metadata for a local public part catalog entry. Read-only: no network access and no file writes."
+    )]
+    async fn get_library_info(&self, Parameters(a): Parameters<CatalogInfoArgs>) -> CallToolResult {
+        tools::library::get_library_info(&self.cli, &a.id, &a.catalog, a.project.as_deref()).await
+    }
+
+    #[tool(
+        description = "Explicitly resolve a project against a catalog and hydrate its immutable library cache. This can write aelm.lock/cache and may use the network unless offline is true."
+    )]
+    async fn fetch_libraries(
+        &self,
+        Parameters(a): Parameters<FetchLibrariesArgs>,
+    ) -> CallToolResult {
+        tools::library::fetch_libraries(
+            &self.cli,
+            &a.project,
+            &a.catalog,
+            a.cache_dir.as_deref(),
+            a.offline,
+            a.locked,
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Search a local public routed-module catalog by stable ID. Read-only: no network access and no file writes."
+    )]
+    async fn search_modules(&self, Parameters(a): Parameters<CatalogSearchArgs>) -> CallToolResult {
+        tools::library::search_modules(&self.cli, &a.query, &a.catalog, a.project.as_deref()).await
+    }
+
+    #[tool(
+        description = "Get immutable version, locator, definition, and dependency metadata for a local public routed-module catalog entry. Read-only: no network access and no file writes."
+    )]
+    async fn get_module(&self, Parameters(a): Parameters<CatalogInfoArgs>) -> CallToolResult {
+        tools::library::get_module(&self.cli, &a.id, &a.catalog, a.project.as_deref()).await
+    }
+
+    #[tool(
+        description = "Generate a placement-ready module instance source line. Does not fetch, modify files, or use the network; import the fetched module definition separately."
+    )]
+    async fn instantiate_module(
+        &self,
+        Parameters(a): Parameters<InstantiateModuleArgs>,
+    ) -> CallToolResult {
+        tools::library::instantiate_module(&a.instance, &a.definition, a.x, a.y, a.rotation)
     }
 }
 

@@ -1841,17 +1841,16 @@ fn collect_net_tap_names_recursive(
 /// is now the correct, reused-tap behavior — `G_MCU` itself is unrelated to
 /// this cluster and stays untouched.)
 ///
-/// (t81/t82 IOVDD decoupling-bank layout fix re-measured `G_IOVDD`'s real
-/// bind radius/position — `(46, 56)`, radius 24 (was `(36, 61)`/33). This
-/// moved `G_IOVDD`'s reach to exactly Manhattan-24 from the synthetic
+/// (The current IOVDD decoupling-bank layout measures `G_IOVDD` at
+/// `(41, 48)`, radius 24.) This puts
+/// `G_IOVDD` within Manhattan-24 of the synthetic
 /// `cluster_tap_U1_VCC_3V3` candidate tap's OWN target-pin position
-/// `(63, 49)` (distance 24 == radius 24, `winning_tap_for_pin`'s `distance
-/// <= radius` boundary), which is a genuine §14.1 branch (e) cross-net
+/// `(63, 49)` (distance 23 <= radius 24), which is a genuine §14.1 branch (e) cross-net
 /// `E_BIND_001`-class ambiguity — `G_IOVDD` (a GND tap) becomes a candidate
 /// winner for a `VCC_3V3`-net pin. `compute_net_leg`'s
 /// `pin_has_cross_net_ambiguity` correctly detects this and marks the
 /// `VCC_3V3` leg NOT `separation_ok`, so `shared_taps` no longer carries a
-/// `"VCC_3V3"` entry — confirmed via a scratch instrumented run of
+/// `"VCC_3V3"` entry — confirmed via the integration run of
 /// `compute_net_leg` against this exact fixture (not a tool defect; the
 /// real circuit geometry changed under the test's feet). Only `"GND"`
 /// survives into `shared_taps` now.)
@@ -1869,15 +1868,15 @@ fn assert_mcu_u1_cluster_is_merged_and_both_legs_atomic(
     assert!(
         !u1_cluster.shared_taps.contains_key("VCC_3V3"),
         "U1's own net (VCC_3V3) is expected to have NO shared tap now: \
-         G_IOVDD's current geometry ((46,56), radius 24) creates a genuine \
+         G_IOVDD's current geometry ((41,48), radius 24) creates a genuine \
          cross-net ambiguity against the synthetic tap's target pin \
-         (Manhattan distance exactly 24) — see doc comment above: {:?}",
+         (Manhattan distance 23 within radius 24) — see doc comment above: {:?}",
         u1_cluster.shared_taps
     );
     assert_eq!(
         u1_cluster.shared_taps.get("GND"),
         Some(&aelm_mcp::tools::decoupling_cluster::SharedTap {
-            tap_position: (46, 56),
+            tap_position: (41, 48),
             bind_radius: 24.0,
         }),
         "GND leg reuses the pre-existing G_IOVDD bind tap verbatim, so its \

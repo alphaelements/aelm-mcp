@@ -50,6 +50,13 @@ fn rc_source() -> String {
     .expect("fixture")
 }
 
+fn public_catalog() -> String {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../aelm/registry/index-v1.json")
+        .to_string_lossy()
+        .into_owned()
+}
+
 #[derive(Debug, Clone, Default)]
 struct DummyClient;
 
@@ -127,6 +134,63 @@ async fn test_mcp_tools_list() {
         tools.iter().any(|t| t.name == "analyze_geometry"),
         "analyze_geometry should be registered in tools/list"
     );
+    for name in [
+        "search_libraries",
+        "get_library_info",
+        "fetch_libraries",
+        "search_modules",
+        "get_module",
+        "instantiate_module",
+    ] {
+        assert!(
+            tools.iter().any(|tool| tool.name == name),
+            "{name} should be registered in tools/list"
+        );
+    }
+    client.cancel().await.expect("cancel");
+}
+
+#[tokio::test]
+async fn test_mcp_public_module_discovery_and_placement_are_read_only() {
+    let (client, _server) = setup().await;
+    let catalog = public_catalog();
+
+    let search = client
+        .call_tool(
+            CallToolRequestParams::new("search_modules").with_arguments(
+                serde_json::json!({ "query": "iovdd", "catalog": catalog })
+                    .as_object()
+                    .expect("search args")
+                    .clone(),
+            ),
+        )
+        .await
+        .expect("search_modules");
+    assert_eq!(search.is_error, Some(false));
+    assert!(tool_text(&search).contains("@aelm/pochi-dio/iovdd-decoupling"));
+
+    let place = client
+        .call_tool(
+            CallToolRequestParams::new("instantiate_module").with_arguments(
+                serde_json::json!({
+                    "instance": "DEC1",
+                    "definition": "IovddDecoupling",
+                    "x": 8.0,
+                    "y": -4.0,
+                    "rotation": 90
+                })
+                .as_object()
+                .expect("placement args")
+                .clone(),
+            ),
+        )
+        .await
+        .expect("instantiate_module");
+    assert_eq!(place.is_error, Some(false));
+    let text = tool_text(&place);
+    assert!(text.contains("DEC1: IovddDecoupling place: (8, -4) rot: 90"));
+    assert!(text.contains("\"network\": false"));
+    assert!(text.contains("\"writes\": false"));
     client.cancel().await.expect("cancel");
 }
 
