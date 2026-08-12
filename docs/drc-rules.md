@@ -34,7 +34,7 @@ Error rules indicate definite problems that must be fixed.
 | DRC-E006 | Error | Open collector without pull-up | Open collector pin has no pull-up resistor |
 | DRC-E007 | Error | Duplicate instance name | Same instance name used twice in a module |
 | DRC-E008 | Error | Dangling pin reference | A `connections{}` endpoint names a pin that does not exist on the resolved part |
-| DRC-E009 | Error | Unresolved instance type | Instance `type_name` does not resolve to any known part or module |
+| DRC-E009 | Error | Unresolved instance type | Instance `type_name` does not resolve to any known part or module — message: `Unresolved part reference: instance 'U1' has unknown type_name 'OpAmpXYZ'` |
 | DRC-E010 | Error | Scope-aware net-name collision | Two `NetDef` declarations in the *same* container resolve to the same scope-canonical net key (`NetScope`-aware, t113) — NOT a flat project-wide name check, so same-name nets in unrelated `Local`/`Hierarchical` scopes and intentional cross-container `Global` re-declaration are never flagged |
 
 > **Note (DRC-E001)**: despite the `E` prefix (and living in this "Error Rules" table for historical/naming-convention reasons), `DRC-E001` has been emitted at `Severity::Warning` since issue #186 — unconnected pins are common in work-in-progress schematics and should not block rendering/export. This is the only code in this document where the table section and the actual severity value diverge; every other row's `Severity` column is exactly what the diagnostic carries.
