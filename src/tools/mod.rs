@@ -5,6 +5,7 @@
 //! logic here lets each capability stay small and independently testable.
 
 pub mod advanced;
+pub mod decoupling_cluster;
 pub mod docs;
 pub mod edit;
 pub mod examples;

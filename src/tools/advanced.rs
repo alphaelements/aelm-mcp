@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use crate::cli_runner::AelmCli;
 
+use super::decoupling_cluster::{detect_decoupling_clusters, ClusterParams};
 use super::docs;
 use super::{error_result, json_result, svg_result};
 
@@ -221,8 +222,21 @@ pub async fn preview_style(cli: &AelmCli, source: &str, theme: Option<&str>) -> 
 // ── suggest_placement ───────────────────────────────────────────────────────
 
 /// `suggest_placement` — list instances missing an explicit placement so the
-/// author can anchor them (Aelm does not rely on auto-layout).
-pub async fn suggest_placement(cli: &AelmCli, source: &str) -> CallToolResult {
+/// author can anchor them (Aelm does not rely on auto-layout), and propose
+/// decoupling-capacitor cluster layouts (`wiki/Specification/BD-Layout.md`
+/// §14, t53.2/t53.3).
+///
+/// `cluster_offset`/`cluster_pitch`/`tap_offset` are the t53.3
+/// user-adjustable distance parameters (§14.6 "ユーザー調整点");
+/// `None` falls back to the §14.2 defaults (`DEFAULT_CLUSTER_OFFSET` = 6.0,
+/// `DEFAULT_CLUSTER_PITCH` = 3.0, `DEFAULT_TAP_OFFSET` = 10.0 grid units).
+pub async fn suggest_placement(
+    cli: &AelmCli,
+    source: &str,
+    cluster_offset: Option<f64>,
+    cluster_pitch: Option<f64>,
+    tap_offset: Option<f64>,
+) -> CallToolResult {
     let data = match parse_data(cli, source).await {
         Ok(v) => v,
         Err(r) => return r,
@@ -256,10 +270,21 @@ pub async fn suggest_placement(cli: &AelmCli, source: &str) -> CallToolResult {
         )
     };
 
+    let cluster_params = ClusterParams {
+        cluster_offset,
+        cluster_pitch,
+        tap_offset,
+    };
+    let cluster_suggestions = match detect_decoupling_clusters(cli, source, cluster_params).await {
+        Ok(suggestions) => suggestions,
+        Err(e) => return error_result(&e),
+    };
+
     json_result(&json!({
         "total_instances": total,
         "instances_without_placement": without_placement,
         "suggestion": suggestion,
+        "decoupling_cluster_suggestions": cluster_suggestions,
     }))
 }
 

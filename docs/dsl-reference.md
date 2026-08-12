@@ -46,6 +46,241 @@ module ModuleName {
 | `.astyle` | Stylesheet | Layout customization |
 | `.aproj` | Project config | Grid settings, routing config, etc. |
 
+### `.aproj` routing {} — Per-Net Scope/Mode Overrides (t113, v0.7.0+)
+
+The project-level `routing {}` block (in a `.aproj` file) accepts repeatable
+`net "<name>" { ... }` sub-blocks that override how one specific net is
+resolved, alongside its existing flat fields (`mode`, `max_crossings`,
+`power_nets`, `gnd_nets`, ...):
+
+```aproj
+project {
+    name: "my-project"
+    routing {
+        power_nets: label
+        gnd_nets: label
+
+        net "D0" {              // bare net name: applies wherever "D0" appears
+            scope: hierarchical  // local | hierarchical | global (default: local)
+            mode: label           // wire | label | bus | auto (default: auto)
+        }
+
+        net "AMP/CLK" {         // HIERARCHY_SEP-scoped path
+            scope: hierarchical  // disambiguates WHICH declaration of "CLK" this targets
+        }
+    }
+}
+```
+
+Both `scope:` and `mode:` are optional per `net "<name>" {}` block — omitting
+one leaves that axis untouched (its existing DSL-authored value, or the
+default). These are two **separate axes** and must not be confused:
+
+- **`scope:`** (`local` | `hierarchical` | `global`) governs **net identity /
+  electrical merging** across module and block boundaries — whether two nets
+  with the same name in different containers merge into one electrical net.
+  `local` (default) keeps every declaration fully isolated; `hierarchical`
+  propagates exactly one level up to the immediate parent; `global` merges
+  design-wide by bare name regardless of depth.
+- **`mode:`** (`wire` | `label` | `bus` | `auto`) governs only **how an
+  already-resolved net is drawn** — the same knob `power_nets:`/`gnd_nets:`
+  already control for the power/ground net classes, now available per
+  individual net.
+
+**The `<name>` addressing convention** — reuses the existing `/`
+(`HIERARCHY_SEP`) hierarchy-path convention used throughout the IR, rather
+than inventing a second addressing scheme:
+
+- A **bare name** (`"D0"`) applies wherever that exact net name appears.
+  Sufficient for `global`-scope declarations and for any uniquely-named
+  `local` net.
+- A **scoped path** (`"AMP/D0"`) identifies one specific declaration
+  point — required for `hierarchical` declarations, since the same leaf name
+  may be declared at multiple hierarchy points with different scopes.
+
+User-authored net and instance identifiers may never themselves contain
+`/` — the grammar rejects it structurally (`identifier`/`net_name` only
+admit `ASCII_ALPHA`/`ASCII_ALPHANUMERIC`/`_`, plus a leading `+`/`-` sigil
+for net names) — so a `/`-scoped path in `routing {}` can never collide
+with a real user-authored name.
+
+**Block-local `nets {}`**: a `block(...) { ... }` body may declare its own
+`nets { ... }` block, exactly like a module's top-level `nets {}`:
+
+```aelm
+module Amp {
+    stereotype: block_diagram
+    instances {
+        STAGE: block(shape: none) {
+            nets {
+                FB: passive          // local to this block by default
+            }
+            instances {
+                R1: Resistor place: (0, 0)
+            }
+            connections {
+                R1.p1 -> FB
+            }
+        } place: (10, 10)
+    }
+}
+```
+
+A scoped `routing {}` path like `"STAGE/FB"` targets exactly the `FB` net
+declared inside block `STAGE` for **both the `scope:` and `mode:` axes**,
+leaving a same-named net in a sibling block (or at module level) untouched
+(verifiable via `aelm parse --json` for `scope:`, and `aelm layout --json`'s
+`routing.wires`/`routing.labels` for `mode:`).
+
+A block-local net has its own electrical namespace: a reference to `FB` from
+the same block's `connections { ... }` resolves to `PinRef::Net("FB")` and
+goes through the same `NetScope` resolution as a module-top-level net
+(`instance_convert.rs::convert_block_instance` threads the block's own
+`nets {}` names into connection expansion, and `aelm-drc::net_map` /
+`aelm-render::routing::block_local` share one `BareNetResolver` — see its
+own doc comment — to qualify a bare `PinRef::Net` reference by its owning
+block path before grouping/union-find). Two sibling blocks each declaring a
+`local` net named `FB` stay isolated as two separate electrical nets
+(verifiable via `aelm analyze connectivity`: each reports its own fan-out,
+they do not merge).
+
+The owner-qualified canonical name is user-visible. A local `FB` declared in
+block `STAGE` is reported as `STAGE/FB` in `aelm layout --json` under both
+`routing.wires[].net_name` and `routing.labels[].net_name`; label-mode canvas
+text uses the same string. MCP or WebView operations that take a rendered net
+name, including `get_connections_for_net` and delete-connection-by-net, must
+therefore receive `STAGE/FB`, not the bare leaf `FB`. Qualification changes
+identity, not electrical classification: `STAGE/GND: ground` and
+`STAGE/VCC: power` retain ground/power rendering behavior.
+
+`.aproj routing {}` overrides resolve both axes through
+that same `BareNetResolver` (`aelm-ir::net_override::apply_net_overrides`),
+so a scoped **`mode:`** override (`net "STAGE/FB" { mode: label }`) applies
+correctly to exactly the block-local `FB` net, REGARDLESS of whether a
+same-named `FB` exists elsewhere in the module — the two resolve to distinct
+canonical keys (`"STAGE/FB"` vs the sibling's/module's own key) and never
+collide.
+
+**Mode-axis ambiguity guard.** A `mode:` override is only withheld — with a
+`W_ROUTING_NET_OVERRIDE_002` warning diagnostic instead (`scope:` on the
+same declaration still applies normally) — when the declaration's resolved
+canonical key genuinely COLLIDES with another net's own canonical key. This
+happens by design for `scope: global` nets, since `Global` scope always
+resolves to the bare name regardless of declaration depth: if both `"FB"`
+and `"STAGE/FB"` are declared `scope: global`, they both resolve to the
+identical key `"FB"` and the guard fires. Two `Local`/`Hierarchical`-scope
+nets sharing only a bare leaf name (e.g. a module-level `FB` and a
+`STAGE/FB`, both otherwise default-scoped) do NOT collide and never trigger
+this guard — see the block-local paragraph above.
+
+**No-match diagnostic.** A `routing {}` declaration whose `path` matches no
+`NetDef` anywhere in the module (a typo, or a net that was renamed/removed)
+produces a `W_ROUTING_NET_OVERRIDE_001` warning diagnostic — the override is
+never silently dropped.
+
+### `.aproj` routing {} — `label_group_auto_detect` (t115, v0.7.0+)
+
+```aproj
+project {
+    name: "my-project"
+    routing {
+        label_group_auto_detect: true   // default: false (opt-in)
+        bus_min_width: 3                // minimum members per label group
+    }
+}
+```
+
+When enabled, sequentially-named, **same-scope** nets that resolved to net
+labels (e.g. `D0`..`D7`, or block-local `AMP/D0`..`AMP/D7`) are consolidated
+into a single trunk line with one tap per signal, instead of N separate
+floating labels. Each member keeps its own visible net label.
+
+- **Opt-in by design.** Defaults to `false`. It is a **separate** flag from
+  `bus_auto_detect` (which governs the unrelated `detect_buses` heuristic);
+  setting one does not affect the other.
+- **Different scopes never merge.** `AMP/D0..D7` and `FILT/D0..D7` form two
+  independent groups, matching the `NetScope` electrical-identity boundary.
+- **Power and ground nets are never consolidated**, whether classified by a
+  declared `electrical_type` in `nets {}` or by name pattern. Distinct rails
+  such as `VCC_1`/`VCC_2`/`VCC_3` therefore keep their individual identity
+  labels even with this flag on.
+- **Wire-mode nets are unaffected** — only nets that already resolved to
+  label rendering are eligible.
+- **The `aelm` CLI (`render`/`layout`/`check`/`analyze geometry`) applies
+  this field from a discovered `.aproj`**, same as every other
+  `routing {}` setting — no separate CLI flag needed.
+- **Requires row-aligned (or column-aligned) placement — the default
+  force-directed layout usually does NOT qualify.** A candidate group is
+  only consolidated if its members' pins are all of (a) within a bounded
+  bounding-box spread, (b) fall into a small, fixed number of distinct
+  rows along the axis perpendicular to the trunk (e.g. a 2-row bus, not a
+  ring/star radiating outward from a component), and (c) spread far enough
+  along the trunk axis to be worth a shared trunk at all — a group whose
+  columns sit no further apart than its own rows already are gains nothing
+  from consolidation (the trunk plus its taps would add more ink than the
+  individual labels they replace), so it is rejected with its own distinct
+  diagnostic. The default layout
+  engine has no notion of "these nets belong to one bus group", so it
+  commonly scatters same-pattern nets around a component in a
+  radially-symmetric shape that fails this check — give the group's
+  instances explicit `place:` coordinates laid out as parallel rows/columns
+  if you want it to actually consolidate. A group that fails this check is
+  never silently dropped: it produces a `Warning`-severity routing
+  diagnostic naming the group and the measured value vs. the limit it
+  exceeded, and its members keep rendering as ordinary individual labels.
+- **Known limitation (t115): the synthesized trunk/tap geometry is
+  obstacle-blind.** The trunk and tap lines are straight lines derived
+  purely from member pin coordinates — they do not route around component
+  bodies or other wires the way every other wire in the pipeline does. On
+  a dense layout this can visually overlap a part or another wire.
+  Post-routing validation catches this as a *warning* diagnostic, not a
+  hard error, so review the diagnostics after every render with this flag
+  enabled — a clean-looking render is not automatically guaranteed.
+- **The trunk renders dashed, distinguishing it from a genuine
+  `mode: bus` net.** A label group's trunk bundles several electrically
+  DISTINCT member nets (e.g. `D0`..`D7`) into one visual line purely for
+  compact drawing — it is never one real connected net. To avoid reading
+  as a short circuit, the trunk (and its tap segments) render with a
+  dashed stroke, and tap/trunk intersections never receive a junction dot
+  (a filled dot would falsely assert the members are electrically joined).
+  A real `mode: bus` net is unaffected and still renders as a solid line.
+
+### `.aproj` routing {} — `router_profile` (t130.4/t148, v0.7.0+)
+
+```aproj
+project {
+    name: "my-project"
+    routing {
+        router_profile: sequential_astar   // default
+        // router_profile: directional_sequential_astar   // alternative implemented backend
+    }
+}
+```
+
+Selects which router backend algorithm routes this project's nets.
+
+- **Default: `sequential_astar`** — the current production router
+  (sequential per-net A* with deferred retry and bounded rip-up). Every
+  `.aproj` without an explicit `router_profile:` key routes exactly as
+  before this field existed.
+- **Five registered tokens, two implemented.** `sequential_astar` and
+  `directional_sequential_astar` (t148 — directional A* with staged margin
+  expansion, pin-granular foreign-tip exemption, and
+  `SearchKey{point, incoming_direction}` keying) both have real backends as
+  of t148. `negotiated_astar`, `wavefront_negotiated`, and `dijkstra_oracle`
+  are reserved names for future backends — they parse successfully (this is
+  a stable DSL surface) but routing a project that selects one of them fails
+  with a configuration error (no silent fallback to
+  `sequential_astar`).
+- **Unrecognized value is diagnosed, not silently ignored.** A typo'd
+  `router_profile` value (anything other than the five tokens above) emits a
+  `Warning` diagnostic and keeps the default (`sequential_astar`) —
+  it does not fail the parse.
+- **Router-selection telemetry** (which profile actually ran, its tuning
+  revision, and how it terminated) is reported in `aelm layout --json`'s
+  `routing.router_telemetry` field, so a caller can confirm which backend
+  produced a given result.
+
 ### use Statements (Imports)
 
 ```aelm
@@ -201,6 +436,34 @@ connections {
     Q1.e -> GND               // Connection to ground
 }
 ```
+
+#### `via:` — explicit routing waypoints
+
+Append `via: (x, y), (x, y), ...` to a connection to force the router
+through specific grid points instead of the shortest auto-route:
+
+```aelm
+connections {
+    R1.a -> R2.b via: (5, 4), (5, 10)
+}
+```
+
+**Coordinate frame depends on which `connections {}` block the line is
+in** (t73.5, BD-Layout §14.0.2):
+
+| `connections {}` location | `via:` frame |
+|---|---|
+| Module-level (top-level `module M { connections { ... } }`) | MODULE (world) grid coordinates — the same frame as top-level `place:` |
+| Inside a `block(shape: none) { connections { ... } }` body (§5.6/§5.7) | BLOCK-LOCAL grid coordinates, relative to the owning block's origin — the same frame as that block's own child `place:` values |
+
+Moving a block that owns local wiring moves its `connections {}`
+`via:` waypoints along with it automatically, because they are
+interpreted relative to the block's origin, not fixed in world space.
+A `via:` waypoint copied between the two frames without translating it
+first (subtract/add the block's origin) will route to the wrong
+on-canvas position — see `aelm-mcp`'s `decoupling_cluster`
+`DecouplingRail`/`RoutedConnection` doc comments for a concrete example
+of the two frames that must not be mixed.
 
 ### nets Block (Named Nets & Net Taps)
 
@@ -486,6 +749,120 @@ U1: LM358 {
 - **1 grid unit**: 2.54mm (0.1 inch)
 - **Coordinate values**: Integers (grid units)
 
+### Decoupling Capacitor Clusters (`suggest_placement` tool)
+
+The `suggest_placement` MCP tool detects power/ground IC pins already wired
+to a bypass capacitor and returns a `decoupling_cluster_suggestions` array
+proposing a compact cluster layout (one row of capacitors + one shared
+`bind` tap per net, instead of one tap per capacitor). This uses only
+existing DSL constructs — `place:` and `net NAME bind(radius: N)` — no new
+keyword or syntax is introduced:
+
+```aelm
+CU1_1: Capacitor(value: 100n) place: (52, 57)
+CU1_2: Capacitor(value: 100n) place: (52, 60)
+CU1_3: Capacitor(value: 100n) place: (52, 63)
+
+VU1: net VCC_3V3 bind(radius: 13) place: (48, 60)   // shared tap for all 3 caps
+GU1: net GND     bind(radius: 13) place: (72, 60)
+
+connections {
+    CU1_1.p1 -> VU1.pin   CU1_1.p2 -> GU1.pin
+    CU1_2.p1 -> VU1.pin   CU1_2.p2 -> GU1.pin
+    CU1_3.p1 -> VU1.pin   CU1_3.p2 -> GU1.pin
+    // U1.vcc / U1.gnd are NOT written here — `bind` resolves them
+}
+```
+
+`suggest_placement` accepts optional `cluster_offset` / `cluster_pitch` /
+`tap_offset` arguments (grid units) to tune the layout; omitted values fall
+back to 6.0 / 3.0 / 10.0 respectively.
+
+Every `decoupling_cluster_suggestions` entry pairs BOTH nets of the bypass
+capacitor (power and ground): `shared_taps` carries an entry for each net
+whose separation check held, and `cap_to_tap_connections` always includes
+both `.p1` and `.p2` legs for every synthesized cap — a capacitor pin is
+`passive`-typed and therefore type-compatible with either supply net, so a
+single unwired leg would fall into `bind`'s untyped candidate pool and could
+be silently captured by whichever tap is nearest (a power-to-GND short with
+zero errors/warnings). Apply the suggested wiring for both legs; never drop
+one.
+
+**`superseded_instances`: apply this as a REPLACEMENT, not an addition.**
+Each entry's `superseded_instances` array names existing `instances{}`
+entries (the manually-wired capacitor the pin already had, and/or its
+dedicated net tap) that the suggestion's `shared_taps`/
+`cap_to_tap_connections` replace. Applying the suggestion means: **delete**
+every name in `superseded_instances` — its `instances{}` declaration AND
+every `connections{}` line mentioning it — **before** adding the suggested
+instances/connections. Applying the addition alone (without deleting the
+superseded wiring) leaves the IC pin `already_connected` to the old
+capacitor, which starves the new shared tap of any candidate pin
+(`W_BIND_EMPTY`) — the suggestion becomes a proposal that can never actually
+bind. `superseded_instances` is empty for a leg whose separation check
+failed and fell back to §14.3(b) explicit wiring (nothing to replace) or
+whose complementary net could not be resolved at all (no capacitor
+proposed).
+
+**A pin already wired straight to an existing tap keeps that tap.** When a
+leg's target pin already has a direct `net <NAME> place: ...` (or `bind`)
+tap and no capacitor in between, the suggestion reuses that EXACT tap by
+name in `cap_to_tap_connections` rather than proposing a second,
+differently-named one — a plain (non-`bind`) tap has no radius/geometry to
+report, so it does **not** get a `shared_taps` entry even though the leg is
+still wired. Do not expect every net referenced in `cap_to_tap_connections`
+to also appear in `shared_taps`.
+
+**Across-suggestion invariants**: when `decoupling_cluster_suggestions`
+returns more than one entry (multiple ICs, or one IC with multiple power
+rails), the whole array — not just each entry in isolation — is safe to
+apply as-is:
+
+- **Cross-cluster separation**: each candidate tap's `bind_radius` is
+  checked against every *other* proposed tap in the same response, not just
+  taps already present in the circuit. A tap that would win a different
+  cluster's target pin is never proposed as a `shared_taps` entry — instead
+  that leg falls back to an explicit `cap.pN -> IC.pin` (or `cap.pN ->
+  existing_tap.pin`) wire (no `shared_taps` entry for that net on that
+  cluster).
+- **Cross-net ambiguity**: a candidate tap is also checked against every
+  OTHER net's proposed/existing taps, not just its own net's. A pin whose
+  candidate tap set would span more than one net (`E_BIND_001` if
+  materialized) never gets a `shared_taps` entry either — same §14.3(b)
+  fallback applies.
+- **Shared complementary tap**: if one IC has multiple power nets (e.g.
+  `VCC_3V3` and `DVDD_CORE`), each net gets its own cluster suggestion (its
+  own cap row, never overlapping), but they may reuse the SAME ground tap
+  name/position across suggestions — apply it once, not once per
+  suggestion that references it.
+
+**`suggested_wrapper`: optional `shape: none` visual grouping (guidance
+only, never auto-applied).** When a capacitor was synthesized for the
+cluster (`cap_positions` non-empty), each entry also carries a
+`suggested_wrapper` string — a DSL snippet that wraps the row's
+`cluster_cap_*` instances in a `block(shape: none) { instances {...} } `
+frameless group (§6.5 of `BD-BlockDiagram.md`, the visual-grouping-only
+block variant with no border or drilldown; the label is rendered as a
+click/drag handle):
+
+```aelm
+cluster_U1_VCC_3V3: block(shape: none) {
+    instances {
+        cluster_cap_U1_VCC_3V3_0: Capacitor(value: 100n) place: (52, 60)
+    }
+}
+```
+
+This is purely additive guidance for the caller to optionally paste into
+the source file — `suggest_placement` never mutates the circuit itself, and
+`suggested_wrapper` is `null` for a cluster whose complementary net could
+not be resolved (no capacitor proposed, nothing to group). The wrapped
+instance names match `cap_to_tap_connections`'s `.p1`/`.p2` cap names
+exactly, so applying both together is a single copy/paste of the cap
+row plus the reported `shared_taps`/`cap_to_tap_connections` wiring.
+
+Full design rationale: `wiki/Specification/BD-Layout.md` §14.
+
 ---
 
 ## §5.5 Custom Symbols (`symbol {}` block)
@@ -519,6 +896,168 @@ See the public wiki page [Custom Symbol Authoring](https://github.com/alphaeleme
 
 ---
 
+## §5.6 Block-Diagram Primitives (`block(shape: ...)`)
+
+`block(...)` instances (used inside `stereotype: block_diagram` / `flow_diagram` modules) require a `shape:` argument chosen from a fixed vocabulary — `E_BD_003` rejects any other value.
+
+```aelm
+MCU: block(shape: rect, label: "MCU") {
+    instances {
+        CORE: block(shape: rect, label: "CORE") place: (0, 0)
+    }
+}
+```
+
+**Basic shapes** (6): `rect`, `rounded_rect`, `circle`, `hexagon`, `cloud`, `parallelogram`
+
+**Stereotype shapes** (13): `actor`, `database`, `cylinder`, `queue`, `antenna`, `display_monitor`, `sensor`, `server`, `storage_disk`, `oscillator_block`, `signal_generator`, `clock_source`, `noise_source`
+
+**Frameless variant** (1, v5+): `none` — draws zero border for the block itself; the label is rendered and doubles as a click/drag handle for selecting the parent group. Electrical integration, local coordinates, and auto-sizing are otherwise identical to a normal `instances {}` nest (see `BD-BlockDiagram` §6.5); only the border is skipped. Use it to visually group instances (e.g. a decoupling-capacitor cluster) without implying a functional block boundary:
+
+```aelm
+CLUSTER: block(shape: none, label: "Decoupling") {
+    instances {
+        C1: Capacitor(cap: "100nF") place: (0, 0)
+        C2: Capacitor(cap: "100nF") place: (0, 3)
+    }
+}
+```
+
+Full spec: `wiki/Specification/BD-BlockDiagram.md` §6.5.
+
+#### Block-local net taps (t73.5)
+
+A `net <NetName>` tap (§4's "nets Block") can be declared inside a
+block's own `instances {}`, exactly like any other nested instance. The
+tap and its `place:` are local to the owning block — moving the block
+carries the tap (and any local `connections {}` wiring it) along with
+it:
+
+```aelm
+IOVDD_DECOUPLING: block(shape: none) {
+    instances {
+        C1: Capacitor(cap: "100nF") place: (0, 0)
+        C2: Capacitor(cap: "100nF") place: (3, 0)
+        V_IOVDD: net IOVDD place: (0, -3)   // block-local power tap
+        G_IOVDD: net GND   place: (0, 3)    // block-local ground tap
+    }
+    connections {
+        V_IOVDD.pin -> C1.p1 via: (0, -1)   // via: also block-local, see §4
+        G_IOVDD.pin -> C1.p2 via: (0, 1)
+    }
+} place: (20, 10)
+```
+
+Before t73.5, a block-local `net ...` tap was silently dropped between
+the AST and IR layers (it never reached layout/render). Block-local
+taps are now retained end-to-end and behave like any other block-local
+child for promote/un-nest purposes (see §5.7 below).
+
+Full spec: `wiki/Specification/BD-Layout.md` §14.0.2.
+
+#### `pcb:` attribute — PCB scope (t13, unified hierarchy model)
+
+`pcb: "<name>"` marks which physical board an instance or block belongs to, in
+designs that span multiple boards on the same diagram. It is a plain string
+attribute, available on both `instances {}` entries and `block(...)` entries:
+
+```aelm
+module MainBoard {
+    instances {
+        MCU: SomeMcu pcb: "main_board" place: (4, 4)
+    }
+    block_instances {
+        PWR: block(shape: rect, label: "Power") pcb: "power_board" place: (30, 4)
+    }
+}
+```
+
+**Resolution priority** (highest to lowest) — `ModuleDef::effective_pcb_scope_for_block()`:
+
+1. Instance-site `pcb:` specified directly on the instance/block
+2. The block's own `pcb_scope` (for nested blocks referencing themselves)
+3. The nearest ancestor block's `pcb_scope`, walking up the nesting path toward the root
+4. `ModuleDef.pcb_scope` — a module-wide default. There is currently no `.aelm`
+   syntax to set this directly on a `module { }` declaration; it exists as an
+   IR-level fallback field (settable programmatically, e.g. by future tooling)
+
+A block with `module_ref` (a type reference into another module) does **not**
+inherit `pcb_scope` from the referencing site — the referenced module's own
+default applies instead (see `W_BD_302` below).
+
+`pcb:` is entirely optional; omitting it everywhere behaves exactly as before
+(no PCB-scope checks run at all — see `E_BD_300`/`W_BD_301` below).
+
+**`.aproj` `pcb_bindings {}`** maps each `pcb:` scope name to an actual board
+definition file (`.apcb`), for PCB-editor integration:
+
+```
+project {
+    pcb_bindings {
+        main_board:  "boards/main.apcb"
+        power_board: "boards/power.apcb"
+    }
+}
+```
+
+**Related DRC codes** (enforced by `aelm-drc::rules::block_diagram`):
+
+| Code | Severity | Description |
+|------|----------|--------------|
+| `E_BD_300` | Error | A `connections {}` / `bundle_links {}` endpoint directly connects instances/blocks that resolve to *different* `pcb_scope` values, with no connector in between. Only fires when at least one instance/block in the module has a `pcb_scope` set. Endpoints that are module `Port`s (external interface points, not board-level connections) are exempt. |
+| `W_BD_301` | Warning | The `.aproj` has `pcb_bindings` configured, but a `block_instances` entry's effective `pcb_scope` (after applying the resolution priority above) resolves to `None`. |
+| `W_BD_302` | Warning | A `module_ref` block explicitly overrides `pcb_scope`, but the value differs from the referenced module's own default `pcb_scope`. Not an error — the override may be intentional — but flagged for review. |
+
+Boards that must stay physically separate should be linked with a
+`connector()` (`<=>`, see `BD-Connector`) rather than a direct wire, to avoid
+`E_BD_300`.
+
+Full spec: `wiki/Specification/BD-BlockDiagram.md` §14.4–§14.6.
+
+---
+
+## §5.7 Groups (`.astyle` `groups {}`) and Promote
+
+Groups are a lightweight, non-electrical way to move a set of module-scope items together, persisted in the sidecar `.astyle` file (never in `.aelm`):
+
+```astyle
+groups {
+    IOVDD_DECOUPLING: [ C1, C2, C3 ]
+    ANALOG_FRONTEND: [ U2, R7, block:INPUT_FILTER ]
+}
+```
+
+- Members are instance / block / net-tap names. A bare name means an instance; `block:NAME` and `net_tap:NAME` disambiguate the other two kinds.
+- A group owns **no coordinate frame and no wiring** — member `place:` values stay in module-world coordinates, unchanged by grouping/ungrouping. This is deliberate (see `BD-BlockDiagram.md` §6.5.6): rewriting `place:` on every group action would let the `bind`/`bind(radius: N)` auto-connect search (§5.2.9) silently pick a different pin without any electrical edit.
+- Nested groups (a group containing another group) are not supported.
+
+Build/tear down groups with `apply_create_group` / `apply_ungroup` (see the tool list — both take `source` + optional `astyle_source` and return the updated `.astyle` text as `data.astyle_source`, threaded forward across calls since the MCP server has no persistent session state).
+
+### Promote to local-coordinate block (`apply_promote_group`)
+
+`apply_promote_group` is a **one-way, explicit-only** bridge from a `GroupDef` to a real `block(shape: none)` instance (§5.6's frameless variant) that *does* own a local coordinate frame. Use it when a group actually needs to become a self-contained sub-circuit (e.g. before nesting local wiring inside it), not as a default outcome of grouping.
+
+- Rewrites every member's `place:` from module-world grid coordinates to coordinates local to the new block's origin (the minimum x/y across all members).
+- Appends the new `<GROUP_NAME>: block(shape: none) { instances { ... } }` declaration to `.aelm` and removes the group's entry from `.astyle`.
+- **Never rewires any `ConnectionDef`.** A connection whose endpoints now straddle the new block boundary is left exactly as authored; `data.affected_connections` lists every such connection (`{connection_index, summary}`) so a caller can warn the user before deciding to promote.
+- Requires every member to have an **absolute** `place:` (not pin-relative, not unplaced) — promote fails with a clear error otherwise, rather than guessing a position.
+
+```json
+// apply_promote_group response shape
+{
+  "success": true,
+  "data": {
+    "aelm_source": "... module Demo { instances { BANK: block(shape: none) { instances { C1: ... place: (0, 0) ... } } place: (10, 20) } } ...",
+    "astyle_source": "... (BANK entry removed) ...",
+    "affected_connections": [
+      { "connection_index": 0, "summary": "C1.a -- R1.b" }
+    ]
+  }
+}
+```
+
+---
+
 ## §6 Standard Library Catalog
 
 ### Pin Naming Conventions
@@ -532,7 +1071,7 @@ Stdlib parts follow domain-standard pin naming. Use `get_part_info` to check exa
 | Diode-family | `a`(anode), `k`(cathode) | Diode, LED, Zener, Schottky, TVS |
 | BJT | `b`, `c`, `e` | NPN, PNP |
 | MOSFET | `g`, `d`, `s` | NMOS, PMOS |
-| Connector | `pin_1`, `pin_2`, ... `pin_N` | Connector1–Connector12, Connector2x4–2x10 |
+| Connector | `pin_1`, `pin_2`, ... `pin_N` | Connector1–Connector12, Connector2x4–2x10, Connector27Dio (2x14/13 asymmetric) |
 | Op-amp | `inp`, `inm`, `out`, `vcc`, `vee` | OpAmp, OpAmpSignal, OpAmpPower |
 | Regulator | `vin`, `gnd`, `vout` | Regulator3Pin |
 | Power/GND flag | `pin` | PWR, PWRArrow, GND, GNDTriangle, etc. |
@@ -565,6 +1104,16 @@ Stdlib parts follow domain-standard pin naming. Use `get_part_info` to check exa
 | Zener | a(passive), k(passive) | zener |
 
 **Note**: stdlib Resistor/Capacitor/Inductor pin names are `p1`/`p2`. If you define them locally with `a`/`b`, be careful about pin name mismatches.
+
+### optical.alib
+
+| Part | Pins | Symbol |
+|------|------|--------|
+| Photodiode | a(passive), k(passive) | photodiode |
+| Phototransistor | c(output), e(passive) | phototransistor |
+| Optocoupler | a(passive), k(passive), c(passive), e(passive) | optocoupler |
+
+**Note**: Photodiode/Phototransistor/Optocoupler are defined exclusively here, not in `semiconductor.alib`.
 
 ### power.alib
 
@@ -641,6 +1190,8 @@ All DRC rules detected by `aelm check`. Errors cause build failure (exit 1), War
 | DRC-E004 | Type mismatch | Output-to-output short circuit (same net) |
 | DRC-E005 | Unconnected | Input pin has no driver (undriven input) |
 | DRC-E006 | Unconnected | OpenCollector pin without pull-up resistor |
+| DRC-E008 | Dangling reference | `connections{}` references a pin that does not exist on the part |
+| DRC-E009 | Unresolved reference | Instance `type_name` does not resolve to any known part or module |
 
 ### Warnings (Quality Warnings)
 
@@ -715,7 +1266,7 @@ R_UNUSED: Resistor
 
 #### Available Codes
 
-All codes listed in §8.5 DRC Rule Reference (DRC-E001, E002, E004~E007, DRC-W001~W006) can be specified.
+All codes listed in §8.5 DRC Rule Reference (DRC-E001, E002, E004~E009, DRC-W001~W006) can be specified.
 
 #### Notes
 

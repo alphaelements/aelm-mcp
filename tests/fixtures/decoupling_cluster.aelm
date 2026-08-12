@@ -1,0 +1,43 @@
+# aelm-version: 0.7.0
+part MiniIc {
+    pins {
+        vcc: power @1
+        gnd: ground @2
+    }
+    symbol: ic(left: 1, right: 1)
+}
+
+part Capacitor {
+    pins {
+        p1: passive @1
+        p2: passive @2
+    }
+    symbol: capacitor
+}
+
+module M {
+    nets {
+        VCC_3V3: power  { symbol: power_flag }
+        GND: ground     { symbol: gnd_flag }
+    }
+    instances {
+        U1: MiniIc place: (60, 60)
+
+        C1: Capacitor(value: 100n) place: (48, 54)
+        V_C1: net VCC_3V3 place: (44, 54)
+        G_C1: net GND place: (44, 58)
+
+        C2: Capacitor(value: 100n) place: (48, 66)
+        G_C2A: net GND place: (44, 62)
+        G_C2B: net GND place: (44, 70)
+    }
+    connections {
+        V_C1.pin -> C1.p1
+        C1.p1 -> U1.vcc
+        C1.p2 -> G_C1.pin
+
+        G_C2A.pin -> C2.p1
+        C2.p1 -> U1.gnd
+        C2.p2 -> G_C2B.pin
+    }
+}

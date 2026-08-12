@@ -5,6 +5,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use aelm_mcp::cli_runner::AelmCli;
@@ -59,6 +60,17 @@ fn result_text(result: &rmcp::model::CallToolResult) -> String {
         .filter_map(|c| c.raw.as_text().map(|t| t.text.clone()))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Extract `data.astyle_source` from a group-tool response's JSON envelope.
+fn astyle_source_from_result(result: &rmcp::model::CallToolResult) -> String {
+    let text = result_text(result);
+    let value: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("response is not JSON: {e}: {text}"));
+    value["data"]["astyle_source"]
+        .as_str()
+        .unwrap_or_else(|| panic!("response has no data.astyle_source: {text}"))
+        .to_string()
 }
 
 // ── parse ──────────────────────────────────────────────────────────────────
@@ -275,6 +287,33 @@ async fn test_extract_bom() {
 async fn test_extract_bom_with_module() {
     let r = tools::project::extract_bom(&cli(), &rc_source(), Some("RcFilter")).await;
     assert!(is_success(&r), "extract_bom with module should succeed");
+}
+
+#[tokio::test]
+async fn test_extract_bom_includes_mpn_manufacturer_datasheet() {
+    // t40.4: extract_bom passes through the CLI's `analyze bom --json`
+    // output verbatim, so procurement metadata (mpn/manufacturer/datasheet)
+    // from a part's `metadata{}` block must reach the MCP caller unmodified.
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/bom_mpn.aelm"
+    ))
+    .expect("fixture bom_mpn.aelm");
+    let r = tools::project::extract_bom(&cli(), &source, None).await;
+    assert!(is_success(&r), "extract_bom should succeed");
+    let text = result_text(&r);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+    let bom = json["data"]["bom"].as_array().expect("bom array");
+    let resistor = bom
+        .iter()
+        .find(|e| e["part"].as_str() == Some("Resistor"))
+        .expect("Resistor BOM line");
+    assert_eq!(resistor["mpn"].as_str(), Some("RC0603FR-0710KL"));
+    assert_eq!(resistor["manufacturer"].as_str(), Some("Yageo"));
+    assert_eq!(
+        resistor["datasheet"].as_str(),
+        Some("https://www.yageo.com/upload/media/product/rc.pdf")
+    );
 }
 
 #[tokio::test]
@@ -779,6 +818,101 @@ async fn test_apply_delete_connection() {
     assert!(is_success(&r), "apply_delete_connection should succeed");
 }
 
+#[tokio::test]
+async fn test_apply_create_group() {
+    let member_ids = vec!["R1".to_string(), "C1".to_string()];
+    let r =
+        tools::edit::apply_create_group(&cli(), &rc_source(), None, &member_ids, "RC_PAIR").await;
+    assert!(is_success(&r), "apply_create_group should succeed");
+    let text = result_text(&r);
+    assert!(
+        text.contains("RC_PAIR"),
+        "response should carry the new group name: {text}"
+    );
+}
+
+#[tokio::test]
+async fn test_apply_create_group_unknown_member_is_error() {
+    let member_ids = vec!["GHOST".to_string()];
+    let r = tools::edit::apply_create_group(&cli(), &rc_source(), None, &member_ids, "POWER").await;
+    assert!(
+        !is_success(&r),
+        "apply_create_group with unknown member should report an error"
+    );
+}
+
+#[tokio::test]
+async fn test_apply_create_group_rejects_name_collision_via_mcp() {
+    // Feed the astyle_source from a real apply_create_group call back in, so
+    // the collision check runs against a stylesheet the MCP boundary itself
+    // produced — not a hand-built fixture that could mask a wiring bug.
+    let member_ids = vec!["R1".to_string()];
+    let created =
+        tools::edit::apply_create_group(&cli(), &rc_source(), None, &member_ids, "RC_PAIR").await;
+    assert!(is_success(&created), "apply_create_group should succeed");
+    let astyle = astyle_source_from_result(&created);
+
+    let other_members = vec!["C1".to_string()];
+    let r = tools::edit::apply_create_group(
+        &cli(),
+        &rc_source(),
+        Some(&astyle),
+        &other_members,
+        "RC_PAIR",
+    )
+    .await;
+
+    assert!(
+        !is_success(&r),
+        "apply_create_group must reject a name that already exists in the \
+         supplied astyle_source"
+    );
+}
+
+#[tokio::test]
+async fn test_apply_ungroup_round_trip() {
+    // Feed the astyle_source from a real apply_create_group call into
+    // apply_ungroup and confirm the group is actually gone — this is the
+    // success path that was previously untested at the MCP layer (a
+    // create-then-fail-on-a-different-name test cannot catch a tool that
+    // always operates against an empty stylesheet).
+    let member_ids = vec!["R1".to_string(), "C1".to_string()];
+    let created =
+        tools::edit::apply_create_group(&cli(), &rc_source(), None, &member_ids, "RC_PAIR").await;
+    assert!(is_success(&created), "apply_create_group should succeed");
+    let astyle = astyle_source_from_result(&created);
+    assert!(
+        astyle.contains("RC_PAIR"),
+        "sanity: created astyle should contain the new group: {astyle}"
+    );
+
+    let removed = tools::edit::apply_ungroup(&cli(), &rc_source(), Some(&astyle), "RC_PAIR").await;
+    assert!(
+        is_success(&removed),
+        "apply_ungroup should succeed when the group exists in astyle_source"
+    );
+    let updated_astyle = astyle_source_from_result(&removed);
+    assert!(
+        !updated_astyle.contains("RC_PAIR"),
+        "the removed group name must not remain in the returned astyle_source: {updated_astyle}"
+    );
+}
+
+#[tokio::test]
+async fn test_apply_ungroup_nonexistent_group_is_error() {
+    let member_ids = vec!["R1".to_string(), "C1".to_string()];
+    let created =
+        tools::edit::apply_create_group(&cli(), &rc_source(), None, &member_ids, "RC_PAIR").await;
+    assert!(is_success(&created), "apply_create_group should succeed");
+    let astyle = astyle_source_from_result(&created);
+
+    let r = tools::edit::apply_ungroup(&cli(), &rc_source(), Some(&astyle), "GHOST_GROUP").await;
+    assert!(
+        !is_success(&r),
+        "apply_ungroup on a nonexistent group should report an error"
+    );
+}
+
 // ── generate ───────────────────────────────────────────────────────────────
 
 #[tokio::test]
@@ -900,13 +1034,1209 @@ async fn test_preview_style_dark_theme() {
 #[tokio::test]
 async fn test_suggest_placement() {
     let source = rc_source();
-    let r = tools::advanced::suggest_placement(&cli(), &source).await;
+    let r = tools::advanced::suggest_placement(&cli(), &source, None, None, None).await;
     assert!(is_success(&r), "suggest_placement should succeed");
     let text = result_text(&r);
     assert!(
         text.contains("total_instances"),
         "should report instance count"
     );
+    assert!(
+        text.contains("decoupling_cluster_suggestions"),
+        "should always include the (possibly empty) decoupling_cluster_suggestions field"
+    );
+}
+
+fn decoupling_cluster_source() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/decoupling_cluster.aelm"
+    ))
+    .expect("fixture decoupling_cluster.aelm")
+}
+
+#[tokio::test]
+async fn test_suggest_placement_detects_decoupling_cluster() {
+    let source = decoupling_cluster_source();
+    let r = tools::advanced::suggest_placement(&cli(), &source, None, None, None).await;
+    assert!(is_success(&r), "suggest_placement should succeed");
+    let text = result_text(&r);
+    assert!(
+        text.contains("\"parent_instance\": \"U1\""),
+        "should detect U1 as a decoupling cluster parent: {text}"
+    );
+    assert!(
+        text.contains("\"net_name\": \"VCC_3V3\""),
+        "should detect the VCC_3V3 cluster: {text}"
+    );
+    // GND is U1's complementary net (§14.3 MUST: every synthesized bypass
+    // cap must carry both legs atomically), so it appears as a
+    // `shared_taps` entry within the single VCC_3V3 cluster, not as a
+    // second, independent `net_name` cluster.
+    assert!(
+        text.contains("\"GND\""),
+        "GND should appear as the complementary shared_taps entry: {text}"
+    );
+}
+
+/// §14.3 MUST (rework round 2 BLOCKER fix): every synthesized decoupling
+/// capacitor must have BOTH legs wired atomically — one leg to the power
+/// tap, the other to the ground tap — never a single dangling leg that
+/// would fall into `bind`'s untyped candidate pool. Value-level assertion
+/// against §14.5's worked JSON contract example (reproduced from the same
+/// `decoupling_cluster.aelm` fixture, which mirrors §14.3's verified DSL).
+#[tokio::test]
+async fn test_suggest_placement_decoupling_cluster_both_legs_atomic() {
+    let source = decoupling_cluster_source();
+    let r = tools::advanced::suggest_placement(&cli(), &source, None, None, None).await;
+    assert!(is_success(&r), "suggest_placement should succeed");
+    let text = result_text(&r);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("valid JSON output");
+    let suggestions = json
+        .get("decoupling_cluster_suggestions")
+        .and_then(serde_json::Value::as_array)
+        .expect("decoupling_cluster_suggestions array");
+    assert_eq!(
+        suggestions.len(),
+        1,
+        "U1's VCC_3V3 and GND decoupling pins must merge into ONE cluster \
+         suggestion (shared bypass cap bridging both nets), not two \
+         independent single-net suggestions: {text}"
+    );
+    let cluster = &suggestions[0];
+    assert_eq!(
+        cluster.get("net_name").and_then(serde_json::Value::as_str),
+        Some("VCC_3V3")
+    );
+
+    // `shared_taps` MUST carry both nets (§14.5 JSON contract).
+    let shared_taps = cluster
+        .get("shared_taps")
+        .and_then(serde_json::Value::as_object)
+        .expect("shared_taps object");
+    assert!(
+        shared_taps.contains_key("VCC_3V3"),
+        "shared_taps must include the primary net: {text}"
+    );
+    assert!(
+        shared_taps.contains_key("GND"),
+        "shared_taps must include the complementary net (§14.3 MUST both-legs): {text}"
+    );
+
+    // `cap_to_tap_connections` MUST contain BOTH legs (p1 -> VCC tap, p2 ->
+    // GND tap) for every synthesized cap — never a lone leg.
+    let connections = cluster
+        .get("cap_to_tap_connections")
+        .and_then(serde_json::Value::as_array)
+        .expect("cap_to_tap_connections array");
+    let vcc_tap_name = extract_tap_name(connections, "p1").expect("a p1 leg must exist");
+    let gnd_tap_name =
+        extract_tap_name(connections, "p2").expect("a p2 leg must exist (both legs atomic)");
+    assert_ne!(
+        vcc_tap_name, gnd_tap_name,
+        "p1 and p2 must go to two DIFFERENT taps (power vs ground): {text}"
+    );
+
+    // Every cap name that appears with a `.p1` leg must also appear with a
+    // `.p2` leg — this is the literal "no dangling single leg" assertion
+    // that reproduces the rework round 2 BLOCKER.
+    let cap_names_with_p1: std::collections::BTreeSet<String> = connections
+        .iter()
+        .filter_map(|c| c.get(0).and_then(serde_json::Value::as_str))
+        .filter_map(|s| s.strip_suffix(".p1"))
+        .map(ToString::to_string)
+        .collect();
+    let cap_names_with_p2: std::collections::BTreeSet<String> = connections
+        .iter()
+        .filter_map(|c| c.get(0).and_then(serde_json::Value::as_str))
+        .filter_map(|s| s.strip_suffix(".p2"))
+        .map(ToString::to_string)
+        .collect();
+    assert!(
+        !cap_names_with_p1.is_empty(),
+        "at least one synthesized cap must be proposed: {text}"
+    );
+    assert_eq!(
+        cap_names_with_p1, cap_names_with_p2,
+        "every cap with a p1 leg must also have a p2 leg, and vice versa \
+         (§14.3 MUST: atomic both-legs output, never a partial single-leg \
+         suggestion): {text}"
+    );
+}
+
+/// t73.2: a decoupling suggestion is not complete merely because it lists
+/// capacitor endpoints.  It must also describe the shared electrical rails
+/// and the `via:` points that make the renderer produce them.
+#[tokio::test]
+async fn test_suggest_placement_decoupling_cluster_includes_electrical_rail_bank() {
+    let source = decoupling_cluster_source();
+    let r = tools::advanced::suggest_placement(&cli(), &source, None, None, None).await;
+    assert!(is_success(&r), "suggest_placement should succeed");
+    let text = result_text(&r);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("valid JSON output");
+    let cluster = json
+        .get("decoupling_cluster_suggestions")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|items| items.first())
+        .expect("one cluster suggestion");
+    assert_eq!(
+        cluster
+            .get("capacitor_rotation")
+            .and_then(serde_json::Value::as_i64),
+        Some(90)
+    );
+
+    let bank = cluster
+        .get("rail_bank")
+        .and_then(serde_json::Value::as_object)
+        .expect("both-legged suggestion must include a rail bank: {text}");
+    assert_eq!(
+        bank.get("orientation").and_then(serde_json::Value::as_str),
+        Some("horizontal")
+    );
+    assert_eq!(
+        bank.get("power_rail")
+            .and_then(|r| r.get("net_name"))
+            .and_then(serde_json::Value::as_str),
+        Some("VCC_3V3")
+    );
+    assert_eq!(
+        bank.get("return_rail")
+            .and_then(|r| r.get("net_name"))
+            .and_then(serde_json::Value::as_str),
+        Some("GND")
+    );
+
+    let cap_connections = cluster
+        .get("cap_to_tap_connections")
+        .and_then(serde_json::Value::as_array)
+        .expect("endpoint connection list");
+    let routed_connections = bank
+        .get("routed_connections")
+        .and_then(serde_json::Value::as_array)
+        .expect("routed electrical connections");
+    assert_eq!(
+        routed_connections.len(),
+        cap_connections.len(),
+        "every endpoint pair must carry rail-routing metadata"
+    );
+    assert!(routed_connections.iter().all(|connection| {
+        connection
+            .get("via")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|points| points.len() == 2)
+    }));
+}
+
+/// t65: `suggest_placement`'s decoupling-cluster suggestions should also
+/// propose wrapping the recommended `cap_positions` instances in a
+/// `block(shape: none) { instances {...} }` frameless group (t54/t54.1) —
+/// additive guidance only, never auto-applied to the source file.
+#[tokio::test]
+async fn test_suggest_placement_decoupling_cluster_includes_shape_none_wrapper() {
+    let source = decoupling_cluster_source();
+    let r = tools::advanced::suggest_placement(&cli(), &source, None, None, None).await;
+    assert!(is_success(&r), "suggest_placement should succeed");
+    let text = result_text(&r);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("valid JSON output");
+    let suggestions = json
+        .get("decoupling_cluster_suggestions")
+        .and_then(serde_json::Value::as_array)
+        .expect("decoupling_cluster_suggestions array");
+    let cluster = &suggestions[0];
+
+    let wrapper = cluster
+        .get("suggested_wrapper")
+        .and_then(serde_json::Value::as_str)
+        .expect("suggested_wrapper field must be present and be a string");
+
+    assert!(
+        wrapper.contains("block(shape: none)"),
+        "wrapper snippet must use the t54.1 frameless block variant: {wrapper}"
+    );
+    assert!(
+        wrapper.contains("instances {"),
+        "wrapper snippet must use the §6.2.1 instances{{}} nest: {wrapper}"
+    );
+
+    // Every synthesized cap instance named in `cap_to_tap_connections` (the
+    // `.p1` leg's cap name) must appear inside the wrapper snippet.
+    let connections = cluster
+        .get("cap_to_tap_connections")
+        .and_then(serde_json::Value::as_array)
+        .expect("cap_to_tap_connections array");
+    let cap_names: std::collections::BTreeSet<String> = connections
+        .iter()
+        .filter_map(|c| c.get(0).and_then(serde_json::Value::as_str))
+        .filter_map(|s| s.strip_suffix(".p1"))
+        .map(ToString::to_string)
+        .collect();
+    assert!(
+        !cap_names.is_empty(),
+        "expected at least one synthesized cap: {text}"
+    );
+    for cap_name in &cap_names {
+        assert!(
+            wrapper.contains(cap_name.as_str()),
+            "wrapper snippet must name every synthesized cap ({cap_name}): {wrapper}"
+        );
+    }
+
+    // Response must not include any indication of file mutation — this is
+    // suggestion-only guidance for the caller to optionally apply.
+    assert!(
+        !json
+            .as_object()
+            .expect("response object")
+            .contains_key("applied"),
+        "suggest_placement must never auto-apply the wrapper suggestion"
+    );
+}
+
+/// t65 dogfooding check: `suggested_wrapper` must be more than
+/// string-contains matches against the expected DSL — it must actually
+/// PARSE via the real `aelm` binary once embedded in a `block_diagram`
+/// module. `block(shape: none) { ... }` is a NAMED instance (`CLUSTER:
+/// block(shape: none) { ... }`, per `wiki/Specification/BD-BlockDiagram.md`
+/// §6.5.1's worked example and `E001`'s `expected ... block_instance ...`
+/// grammar rule) — a bare unnamed `block(shape: none) { ... }` statement is
+/// a grammar error, so the snippet must supply an instance name.
+#[tokio::test]
+async fn test_suggest_placement_decoupling_cluster_wrapper_snippet_parses() {
+    let source = decoupling_cluster_source();
+    let r = tools::advanced::suggest_placement(&cli(), &source, None, None, None).await;
+    assert!(is_success(&r), "suggest_placement should succeed");
+    let text = result_text(&r);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("valid JSON output");
+    let suggestions = json
+        .get("decoupling_cluster_suggestions")
+        .and_then(serde_json::Value::as_array)
+        .expect("decoupling_cluster_suggestions array");
+    let wrapper = suggestions[0]
+        .get("suggested_wrapper")
+        .and_then(serde_json::Value::as_str)
+        .expect("suggested_wrapper field must be present and be a string");
+
+    let embedded = format!(
+        "# aelm-version: 0.7.0\n\
+         part Capacitor {{\n    pins {{ p1: passive @1  p2: passive @2 }}\n    symbol: capacitor\n}}\n\n\
+         module M {{\n    stereotype: block_diagram\n    instances {{\n        {wrapper}\n    }}\n}}\n"
+    );
+    let validate_r = tools::parse::validate(&cli(), &embedded).await;
+    assert!(
+        is_success(&validate_r),
+        "the `check` tool call itself should succeed"
+    );
+    let validate_text = result_text(&validate_r);
+    let validate_json: serde_json::Value =
+        serde_json::from_str(&validate_text).expect("valid JSON output");
+    // `is_success`/`is_error` only reflects whether the MCP tool call itself
+    // ran (it did — `aelm check` always returns a JSON report even for
+    // invalid DSL); the DSL's own parse/DRC verdict is `data.success` inside
+    // that report, which is what must be true for a genuinely parseable
+    // snippet.
+    assert_eq!(
+        validate_json
+            .get("success")
+            .and_then(serde_json::Value::as_bool),
+        Some(true),
+        "suggested_wrapper snippet must be valid DSL once embedded in a \
+         block_diagram module's instances{{}} (no E001/grammar errors): \
+         {wrapper}\nfull source:\n{embedded}\ncheck result: {validate_text}"
+    );
+}
+
+/// Extract the tap instance name a given cap leg suffix (`.p1`/`.p2`)
+/// connects to, from a `cap_to_tap_connections` JSON array.
+fn extract_tap_name(connections: &[serde_json::Value], leg_suffix: &str) -> Option<String> {
+    let suffix = format!(".{leg_suffix}");
+    connections.iter().find_map(|c| {
+        let from = c.get(0).and_then(serde_json::Value::as_str)?;
+        if !from.ends_with(&suffix) {
+            return None;
+        }
+        let to = c.get(1).and_then(serde_json::Value::as_str)?;
+        to.split('.').next().map(ToString::to_string)
+    })
+}
+
+#[tokio::test]
+async fn test_suggest_placement_custom_cluster_params_change_tap_position() {
+    let source = decoupling_cluster_source();
+    let default_r = tools::advanced::suggest_placement(&cli(), &source, None, None, None).await;
+    let custom_r =
+        tools::advanced::suggest_placement(&cli(), &source, None, None, Some(20.0)).await;
+    assert!(is_success(&default_r) && is_success(&custom_r));
+    let default_text = result_text(&default_r);
+    let custom_text = result_text(&custom_r);
+    assert_ne!(
+        default_text, custom_text,
+        "a custom tap_offset must change the suggested tap_position"
+    );
+}
+
+fn decoupling_cluster_separation_fallback_source() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/decoupling_cluster_separation_fallback.aelm"
+    ))
+    .expect("fixture decoupling_cluster_separation_fallback.aelm")
+}
+
+/// §14.1 "事前チェック（MUST）" / §14.3(b) fallback, exercised end-to-end
+/// (rework round 2 BLOCKER: no test previously drove
+/// `check_cluster_separation` to `false` through the real
+/// `suggest_placement` entry point — a mutation that hard-disabled the gate
+/// left all prior tests green). At `tap_offset: 15.0`,
+/// `decoupling_cluster_separation_fallback.aelm`'s U1 GND tap candidate
+/// (`GU1`, placed 15 right of `U1.gnd@(62,60)` = 77) is strictly closer to
+/// `U2.gnd@(88,60)` (distance 11) than U2's own tap candidate would be to
+/// itself (distance 15) — so `U2.gnd`'s winning tap is `GU1`, not `GU2`:
+/// the §14.1 "他ピン側" separation condition fails, and U1's GND cluster
+/// must fall back to §14.3(b) (no `shared_taps["GND"]`, explicit
+/// cap-leg-to-IC-pin wiring instead).
+#[tokio::test]
+async fn test_suggest_placement_separation_fallback_wires_ic_pin_directly() {
+    let source = decoupling_cluster_separation_fallback_source();
+    let r = tools::advanced::suggest_placement(&cli(), &source, None, None, Some(15.0)).await;
+    assert!(is_success(&r), "suggest_placement should succeed");
+    let text = result_text(&r);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("valid JSON output");
+    let suggestions = json
+        .get("decoupling_cluster_suggestions")
+        .and_then(serde_json::Value::as_array)
+        .expect("decoupling_cluster_suggestions array");
+
+    let u1_cluster = suggestions
+        .iter()
+        .find(|s| s.get("parent_instance").and_then(serde_json::Value::as_str) == Some("U1"))
+        .unwrap_or_else(|| panic!("U1 cluster suggestion expected: {text}"));
+
+    let shared_taps = u1_cluster
+        .get("shared_taps")
+        .and_then(serde_json::Value::as_object)
+        .expect("shared_taps object");
+    assert!(
+        !shared_taps.contains_key("GND"),
+        "U1's GND tap must NOT be proposed as a shared bind tap once \
+         separation fails (§14.1 MUST): {text}"
+    );
+
+    // §14.3(b) fallback: the cap's GND leg must be wired explicitly to
+    // U1.gnd itself instead (no bare, unrouted leg).
+    let connections = u1_cluster
+        .get("cap_to_tap_connections")
+        .and_then(serde_json::Value::as_array)
+        .expect("cap_to_tap_connections array");
+    assert!(
+        connections.iter().any(|c| {
+            let to = c.get(1).and_then(serde_json::Value::as_str);
+            to == Some("U1.gnd")
+        }),
+        "fallback must wire a cap leg directly to U1.gnd: {text}"
+    );
+}
+
+fn decoupling_cluster_two_ic_gnd_proximity_source() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/decoupling_cluster_two_ic_gnd_proximity.aelm"
+    ))
+    .expect("fixture decoupling_cluster_two_ic_gnd_proximity.aelm")
+}
+
+/// §14.1 "他ピン側" rework round 2 BLOCKER regression: cluster-tap proposal
+/// must be evaluated against sibling suggestions from the SAME
+/// `detect_from_json` run, not just against taps already present in the
+/// parsed file (`design_index.rs`'s `build_separation_inputs` previously
+/// built `all_bind_taps` only from `existing_bind_taps`). With two ICs each
+/// independently GND-decoupled and close enough that U1's proposed cluster
+/// tap reaches U2's GND pin (and vice versa), at most one of the two
+/// competing GND cluster taps may be emitted as a `shared_taps["GND"]`
+/// entry — the other MUST fall back to §14.3(b) (explicit IC-pin wiring),
+/// exactly like the pre-existing-tap fallback case already covered by
+/// `test_suggest_placement_separation_fallback_wires_ic_pin_directly`.
+#[tokio::test]
+async fn test_suggest_placement_sibling_clusters_do_not_cross_bind() {
+    let source = decoupling_cluster_two_ic_gnd_proximity_source();
+    let r = tools::advanced::suggest_placement(&cli(), &source, None, None, None).await;
+    assert!(is_success(&r), "suggest_placement should succeed");
+    let text = result_text(&r);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("valid JSON output");
+    let suggestions = json
+        .get("decoupling_cluster_suggestions")
+        .and_then(serde_json::Value::as_array)
+        .expect("decoupling_cluster_suggestions array");
+    assert_eq!(
+        suggestions.len(),
+        2,
+        "both U1 and U2 GND clusters should be detected: {text}"
+    );
+
+    let gnd_shared_tap_count = suggestions
+        .iter()
+        .filter(|s| {
+            s.get("shared_taps")
+                .and_then(serde_json::Value::as_object)
+                .is_some_and(|st| st.contains_key("GND"))
+        })
+        .count();
+    assert!(
+        gnd_shared_tap_count <= 1,
+        "at most one of U1/U2's competing GND cluster taps may be proposed \
+         as a shared bind tap — proposing both is the exact cross-cluster \
+         bind §14.1 forbids (a real materialization would silently bind \
+         one IC's GND pin through the other IC's tap with zero DRC \
+         errors): {text}"
+    );
+
+    // Whichever cluster lost the separation check must fall back to
+    // §14.3(b): its cap leg wired directly to its own IC's GND pin, not
+    // left dangling.
+    if gnd_shared_tap_count == 1 {
+        let loser = suggestions
+            .iter()
+            .find(|s| {
+                !s.get("shared_taps")
+                    .and_then(serde_json::Value::as_object)
+                    .is_some_and(|st| st.contains_key("GND"))
+            })
+            .expect("exactly one loser cluster when gnd_shared_tap_count == 1");
+        let parent = loser
+            .get("parent_instance")
+            .and_then(serde_json::Value::as_str)
+            .expect("parent_instance");
+        let connections = loser
+            .get("cap_to_tap_connections")
+            .and_then(serde_json::Value::as_array)
+            .expect("cap_to_tap_connections array");
+        let expected_to = format!("{parent}.gnd");
+        assert!(
+            connections.iter().any(|c| {
+                c.get(1).and_then(serde_json::Value::as_str) == Some(expected_to.as_str())
+            }),
+            "losing cluster ({parent}) must wire its GND cap leg directly \
+             to {expected_to} (§14.3(b) fallback): {text}"
+        );
+    }
+}
+
+fn decoupling_cluster_multi_power_net_source() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/decoupling_cluster_multi_power_net.aelm"
+    ))
+    .expect("fixture decoupling_cluster_multi_power_net.aelm")
+}
+
+/// §14.1 rework round 2 MAJOR regression: an IC with two distinct power
+/// nets (`VCC_3V3`, `DVDD_CORE`) must yield one cluster suggestion PER net
+/// (§14.1: "1つのICが複数の異なる電源ネットを持つ場合は、ネットごとに
+/// 別クラスタになる"), but each cluster's geometry/tap naming must remain
+/// independently applicable: cap positions across sibling suggestions on
+/// the same parent must never collide, and a shared complementary-net tap
+/// name (`cluster_tap_U1_GND`) must be unique across the whole output
+/// (never emitted twice under the same name).
+#[tokio::test]
+async fn test_suggest_placement_multi_power_net_clusters_do_not_collide() {
+    let source = decoupling_cluster_multi_power_net_source();
+    let r = tools::advanced::suggest_placement(&cli(), &source, None, None, None).await;
+    assert!(is_success(&r), "suggest_placement should succeed");
+    let text = result_text(&r);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("valid JSON output");
+    let suggestions = json
+        .get("decoupling_cluster_suggestions")
+        .and_then(serde_json::Value::as_array)
+        .expect("decoupling_cluster_suggestions array");
+    assert_eq!(
+        suggestions.len(),
+        2,
+        "U1's VCC_3V3 and DVDD_CORE rails must yield two separate cluster \
+         suggestions (§14.1 per-net clustering): {text}"
+    );
+
+    // No two cap_positions across ANY suggestion may coincide.
+    let mut all_positions: Vec<(i64, i64)> = Vec::new();
+    for s in suggestions {
+        let positions = s
+            .get("cap_positions")
+            .and_then(serde_json::Value::as_array)
+            .expect("cap_positions array");
+        for p in positions {
+            let arr = p.as_array().expect("cap_position pair");
+            let x = arr[0].as_i64().expect("x");
+            let y = arr[1].as_i64().expect("y");
+            all_positions.push((x, y));
+        }
+    }
+    let unique: std::collections::BTreeSet<(i64, i64)> = all_positions.iter().copied().collect();
+    assert_eq!(
+        unique.len(),
+        all_positions.len(),
+        "cap_positions across sibling clusters on the same parent IC must \
+         be pairwise distinct — colliding positions produce un-applyable, \
+         overlapping component geometry: {text}"
+    );
+
+    // A tap name referenced by more than one sibling suggestion (e.g. a
+    // shared GND complementary tap reused across two power-net clusters,
+    // §14.1 "既存の一つの複合タップを共有する" sharing — recovered via
+    // `cap_to_tap_connections`' `.pin` destinations, since the tap's
+    // instance name is not itself a JSON field) MUST resolve to the exact
+    // SAME position/radius everywhere it is referenced — a genuinely shared
+    // single physical tap, never two same-named-but-differently-positioned
+    // instances (which would be un-applyable: a DSL file cannot declare two
+    // instances under one name).
+    let mut tap_geometry: std::collections::BTreeMap<String, ((i64, i64), f64)> =
+        std::collections::BTreeMap::new();
+    for s in suggestions {
+        let connections = s
+            .get("cap_to_tap_connections")
+            .and_then(serde_json::Value::as_array)
+            .expect("cap_to_tap_connections array");
+        let shared_taps = s
+            .get("shared_taps")
+            .and_then(serde_json::Value::as_object)
+            .expect("shared_taps object");
+        for c in connections {
+            let to = c.get(1).and_then(serde_json::Value::as_str).unwrap_or("");
+            let Some(tap_name) = to.strip_suffix(".pin") else {
+                continue;
+            };
+            // Find which net this tap_name corresponds to within this
+            // suggestion's shared_taps (tap_name = cluster_tap_{parent}_{net}).
+            let Some((_, tap_value)) = shared_taps.iter().find(|(net, _)| {
+                tap_name.ends_with(net.as_str()) && tap_name.starts_with("cluster_tap_")
+            }) else {
+                continue;
+            };
+            let pos = tap_value
+                .get("tap_position")
+                .and_then(|p| p.as_array())
+                .expect("tap_position");
+            let x = pos[0].as_i64().expect("x");
+            let y = pos[1].as_i64().expect("y");
+            let radius = tap_value
+                .get("bind_radius")
+                .and_then(serde_json::Value::as_f64)
+                .expect("bind_radius");
+            let geometry = ((x, y), radius);
+            if let Some(existing) = tap_geometry.get(tap_name) {
+                assert_eq!(
+                    *existing, geometry,
+                    "tap '{tap_name}' referenced by multiple suggestions must \
+                     resolve to identical geometry everywhere (a genuinely \
+                     shared tap, not two colliding same-named instances): {text}"
+                );
+            } else {
+                tap_geometry.insert(tap_name.to_string(), geometry);
+            }
+        }
+    }
+}
+
+/// t53.4 E2E: real `circuits/pochi-dio/mcu.aelm` against the
+/// `detect_decoupling_clusters` detection pipeline — must not error, and
+/// any decoupling cluster it detects must not conflict with the existing
+/// `G_Y`-style manual bind-tap layout already in the file (§14 background).
+///
+/// Invokes `aelm parse`/`aelm layout` with a real **file path** rather than
+/// through `suggest_placement`'s normal `--stdin` path: `mcu.aelm` uses
+/// `use "....alib"` imports, and `aelm parse/layout --stdin -L <dir>` does
+/// not resolve those imports at all (confirmed: fails even for a
+/// single-line `use "ic.alib"` stdin fixture with `-L` pointed at the
+/// stdlib) — a pre-existing `aelm-cli` limitation across all of
+/// `aelm-mcp`'s stdin-based tools, not something t53.2-t53.4 introduces or
+/// is scoped to fix. Filed as a discovered issue (dev report).
+///
+/// t73.5 landed: the rail bank's `via:` waypoints are now interpreted in
+/// the block's own local coordinate frame and transformed to world-grid at
+/// routing time (`aelm_render::routing::block_local`), so C4's off-grid
+/// `place: (9, -13)` no longer desyncs the bank's rail/via wiring from its
+/// actual on-screen position — `aelm layout` routes this fixture
+/// successfully again.
+#[tokio::test]
+async fn test_suggest_placement_pochi_dio_mcu_e2e() {
+    let mcu_path = PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../circuits/pochi-dio/mcu.aelm"
+    ));
+    let library_dirs = vec![
+        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../stdlib/parts")),
+        PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../circuits/pochi-dio/parts"
+        )),
+    ];
+    let cli = AelmCli::new(aelm_bin(), library_dirs, None);
+
+    // Baseline: mcu.aelm's existing manual pattern (C1/V_C1/G_C1 etc., and
+    // the multi-pin `G_Y` bind tap) must resolve with 0 errors.
+    let check = cli
+        .run_json(
+            &["check", mcu_path.to_str().expect("utf8 path"), "--json"],
+            None,
+        )
+        .await
+        .expect("check should run");
+    let error_count = check
+        .get("data")
+        .and_then(|d| d.get("summary"))
+        .and_then(|s| s.get("error_count"))
+        .and_then(serde_json::Value::as_u64);
+    assert_eq!(
+        error_count,
+        Some(0),
+        "mcu.aelm baseline must be 0-error before suggesting clusters: {check:?}"
+    );
+
+    // Exercise the same two data sources `detect_decoupling_clusters` reads
+    // (`aelm parse --json` + `aelm layout --json`), file-path mode.
+    let parse_json = cli
+        .run_json(
+            &["parse", mcu_path.to_str().expect("utf8 path"), "--json"],
+            None,
+        )
+        .await
+        .expect("parse should run");
+    let layout_json = cli
+        .run_json(
+            &["layout", mcu_path.to_str().expect("utf8 path"), "--json"],
+            None,
+        )
+        .await
+        .expect("layout should run");
+    assert_eq!(
+        parse_json.get("success"),
+        Some(&serde_json::Value::Bool(true))
+    );
+    assert_eq!(
+        layout_json.get("success"),
+        Some(&serde_json::Value::Bool(true))
+    );
+
+    // mcu.aelm has power/ground pins directly wired to Capacitor instances
+    // (the C1/V_C1/G_C1 manual pattern) — `detect_decoupling_clusters`'s
+    // §14.5 point 4 heuristic must find at least one such candidate.
+    let parts = parse_json
+        .get("data")
+        .and_then(|d| d.get("parts"))
+        .and_then(serde_json::Value::as_array)
+        .expect("parts array");
+    assert!(
+        parts
+            .iter()
+            .any(|p| p.get("name").and_then(serde_json::Value::as_str) == Some("Capacitor")),
+        "mcu.aelm should reference the Capacitor part"
+    );
+
+    // Run the real production detection core (`detect_from_json`, the same
+    // function `detect_decoupling_clusters`/`suggest_placement` delegate
+    // to) against this real file-mode JSON.
+    let parse_data = parse_json
+        .get("data")
+        .cloned()
+        .unwrap_or(parse_json.clone());
+    let layout_data = layout_json
+        .get("data")
+        .cloned()
+        .unwrap_or(layout_json.clone());
+    let suggestions = aelm_mcp::tools::decoupling_cluster::detect_from_json(
+        &parse_data,
+        &layout_data,
+        aelm_mcp::tools::decoupling_cluster::ClusterParams::default(),
+    );
+    assert!(
+        !suggestions.is_empty(),
+        "mcu.aelm's manual C1/V_C1/G_C1-style pattern should yield at least one cluster suggestion"
+    );
+    assert_mcu_suggestions_do_not_conflict_with_existing_taps(&parse_data, &suggestions);
+    assert_mcu_u1_cluster_is_merged_and_both_legs_atomic(&suggestions);
+}
+
+/// Must not conflict with the existing manually-placed taps: none of the
+/// suggested cluster parent instances/nets should coincide with an instance
+/// name already used by a real net tap in the file (e.g. `G_Y`, `V_C1`,
+/// ...) — cluster parents are always the IC (`U1`), never a tap.
+///
+/// Uses `mcu.aelm`'s real `MCU` module — NOT `modules[0]` (`mcu.aelm`'s
+/// `Power` module comes first in source order; see
+/// `select_matching_module`'s doc comment in `aelm-mcp/src/tools/
+/// decoupling_cluster/extract.rs`) — and walks `block_instances[]`
+/// recursively (t73.5's `IOVDD_DECOUPLING` bank nests `V_IOVDD`/`G_IOVDD`
+/// under its own `net_tap_instances[]`, not the module's top-level
+/// `net_taps[]`).
+fn assert_mcu_suggestions_do_not_conflict_with_existing_taps(
+    parse_data: &serde_json::Value,
+    suggestions: &[aelm_mcp::tools::decoupling_cluster::ClusterSuggestion],
+) {
+    let mcu_module = parse_data
+        .get("modules")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|m| m.get("name").and_then(serde_json::Value::as_str) == Some("MCU"))
+        .expect("mcu.aelm must have an MCU module");
+    let net_tap_names = collect_net_tap_names_recursive(mcu_module);
+    for s in suggestions {
+        assert!(
+            !net_tap_names.contains(&s.parent_instance),
+            "cluster parent_instance {} must be an IC, not an existing net tap",
+            s.parent_instance
+        );
+    }
+}
+
+/// Collect every net tap name from `module`'s top-level `net_taps[]` plus
+/// every nested `block_instances[].net_tap_instances[]`, at any nesting
+/// depth (t73.5 block-local net taps).
+fn collect_net_tap_names_recursive(
+    module: &serde_json::Value,
+) -> std::collections::BTreeSet<String> {
+    fn collect_from(container: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
+        for key in ["net_taps", "net_tap_instances"] {
+            out.extend(
+                container
+                    .get(key)
+                    .and_then(serde_json::Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|t| t.get("name").and_then(serde_json::Value::as_str))
+                    .map(ToString::to_string),
+            );
+        }
+        for block in container
+            .get("block_instances")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            collect_from(block, out);
+        }
+    }
+    let mut out = std::collections::BTreeSet::new();
+    collect_from(module, &mut out);
+    out
+}
+
+/// §14.3 MUST both-legs-atomic, verified against the real mcu.aelm (rework
+/// round 2 BLOCKER regression): U1's power pins (`iovdd_N`, `dvdd_N`,
+/// `adc_avdd`, `usb_vdd`) are wired through capacitors, but U1's ground
+/// pins (`gnd_N`) have NO `connections{}` edge at all — t73.5's
+/// self-contained rail bank resolves them purely via `G_IOVDD`'s `bind
+/// (radius: 24)` (`net_tap_synth`'s radius-based auto-bind, confirmed by
+/// `aelm check --json`'s `I_BIND_001` diagnostics against the real file) —
+/// this is exactly the "no explicit edge, no sibling `DecouplingPin` group"
+/// case `find_complementary_net`'s structural fallback
+/// (`resolve_pin_net_via_bind`) must resolve. Confirms merged output (ONE
+/// suggestion, the GND leg proposes a `shared_taps` entry since `G_IOVDD` is
+/// a real `bind` tap with reportable geometry, no dangling cap leg) on the
+/// real production file, not just the synthetic fixtures.
+///
+/// (Pre-t73.5, this same fixture's `gnd_N` pins were wired straight to
+/// `G_MCU`, a PLAIN non-`bind` tap with no radius to report — the historical
+/// reason this test once asserted `shared_taps` excluded `"GND"`. t73.5's
+/// rail-bank migration moved `gnd_N`'s real supply from `G_MCU` to
+/// `G_IOVDD`, a `bind` tap, so `shared_taps["GND"]` reporting its geometry
+/// is now the correct, reused-tap behavior — `G_MCU` itself is unrelated to
+/// this cluster and stays untouched.)
+///
+/// (The current IOVDD decoupling-bank layout measures `G_IOVDD` at
+/// `(41, 48)`, radius 24.) This puts
+/// `G_IOVDD` within Manhattan-24 of the synthetic
+/// `cluster_tap_U1_VCC_3V3` candidate tap's OWN target-pin position
+/// `(63, 49)` (distance 23 <= radius 24), which is a genuine §14.1 branch (e) cross-net
+/// `E_BIND_001`-class ambiguity — `G_IOVDD` (a GND tap) becomes a candidate
+/// winner for a `VCC_3V3`-net pin. `compute_net_leg`'s
+/// `pin_has_cross_net_ambiguity` correctly detects this and marks the
+/// `VCC_3V3` leg NOT `separation_ok`, so `shared_taps` no longer carries a
+/// `"VCC_3V3"` entry — confirmed via the integration run of
+/// `compute_net_leg` against this exact fixture (not a tool defect; the
+/// real circuit geometry changed under the test's feet). Only `"GND"`
+/// survives into `shared_taps` now.)
+fn assert_mcu_u1_cluster_is_merged_and_both_legs_atomic(
+    suggestions: &[aelm_mcp::tools::decoupling_cluster::ClusterSuggestion],
+) {
+    assert_eq!(
+        suggestions.len(),
+        1,
+        "mcu.aelm's U1 VCC_3V3/GND decoupling pins must merge into ONE \
+         cluster suggestion, not one per net"
+    );
+    let u1_cluster = &suggestions[0];
+    assert_eq!(u1_cluster.net_name, "VCC_3V3");
+    assert!(
+        !u1_cluster.shared_taps.contains_key("VCC_3V3"),
+        "U1's own net (VCC_3V3) is expected to have NO shared tap now: \
+         G_IOVDD's current geometry ((41,48), radius 24) creates a genuine \
+         cross-net ambiguity against the synthetic tap's target pin \
+         (Manhattan distance 23 within radius 24) — see doc comment above: {:?}",
+        u1_cluster.shared_taps
+    );
+    assert_eq!(
+        u1_cluster.shared_taps.get("GND"),
+        Some(&aelm_mcp::tools::decoupling_cluster::SharedTap {
+            tap_position: (41, 48),
+            bind_radius: 24.0,
+        }),
+        "GND leg reuses the pre-existing G_IOVDD bind tap verbatim, so its \
+         real geometry (radius 24, matching mcu.aelm's `G_IOVDD: net GND \
+         bind(radius: 24)`) must be reported: {:?}",
+        u1_cluster.shared_taps
+    );
+    assert!(
+        u1_cluster
+            .cap_to_tap_connections
+            .iter()
+            .any(|(_, to)| to == "G_IOVDD.pin"),
+        "GND leg must still be wired, to the existing G_IOVDD tap: {:?}",
+        u1_cluster.cap_to_tap_connections
+    );
+    let p1_caps: std::collections::BTreeSet<&str> = u1_cluster
+        .cap_to_tap_connections
+        .iter()
+        .filter_map(|(from, _)| from.strip_suffix(".p1"))
+        .collect();
+    let p2_caps: std::collections::BTreeSet<&str> = u1_cluster
+        .cap_to_tap_connections
+        .iter()
+        .filter_map(|(from, _)| from.strip_suffix(".p2"))
+        .collect();
+    assert!(!p1_caps.is_empty(), "at least one cap must be proposed");
+    assert_eq!(
+        p1_caps, p2_caps,
+        "every synthesized cap must have both a p1 and a p2 leg (§14.3 MUST)"
+    );
+}
+
+// ── Applicability oracle: materialize a suggestion back into DSL ───────────
+//
+// Every prior decoupling-cluster test asserted only on the SUGGESTION
+// JSON's internal self-consistency (shared_taps, cap_positions,
+// cap_to_tap_connections referring to each other correctly). None of them
+// ever materialized a suggestion back into a real `.aelm` file and ran
+// `aelm check` on it — the only way to observe whether the feature's
+// output is actually applicable. This closes that gap (t53.2 rework
+// round 3 reviewer finding).
+//
+// Applying a `ClusterSuggestion` means: (1) declare each `shared_taps`
+// entry as a `net <NET> bind(radius: R) place: (X, Y)` instance, (2)
+// declare one `Capacitor` instance per synthesized cap
+// (`cluster_cap_<parent>_<net>_<n>`) at its `cap_positions` coordinate,
+// (3) append every `cap_to_tap_connections` pair to `connections {}`
+// VERBATIM. Per §14.3, IC-body pins (`U1.gnd` etc.) are NEVER written by
+// the suggestion itself — a `shared_taps` leg resolves the IC pin via
+// `bind` (do not also wire it explicitly, which would starve the tap via
+// `already_connected`); a §14.3(b) fallback leg (`leg_destination`
+// returning the IC pin itself) DOES wire directly to the IC pin, and that
+// pin retains whatever GND/VCC net connection it already had in the
+// source file — the suggestion only ADDS the new cap-to-IC-pin wire, it
+// never removes or replaces the file's existing wiring.
+/// Applies a suggestion to `source`: (1) deletes every `superseded_instances`
+/// name's `instances{}` declaration AND every `connections{}` line that
+/// mentions it (§14.3 rework round 3 BLOCKER — a suggestion REPLACES its
+/// superseded manual wiring, it does not merely add to it: leaving the old
+/// capacitor/tap in place keeps the IC pin `already_connected`, starving the
+/// new shared tap), (2) declares the suggested `shared_taps`/synthesized
+/// capacitors, (3) appends every `cap_to_tap_connections` pair.
+fn materialize_suggestion(source: &str, suggestion: &ClusterSuggestionView<'_>) -> String {
+    let superseded: std::collections::BTreeSet<&str> = suggestion
+        .superseded_instances
+        .iter()
+        .map(String::as_str)
+        .collect();
+
+    let pruned: String = source
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            // `instances{}` declaration line: `<Name>: ...`.
+            let decl_name = trimmed.split(':').next().unwrap_or("").trim();
+            if superseded.contains(decl_name) {
+                return false;
+            }
+            // `connections{}` line referencing a superseded instance on
+            // either side of `->` (`Name.pin -> Other.pin`).
+            if trimmed.contains("->") {
+                let mentions_superseded = trimmed.split("->").any(|side| {
+                    side.trim()
+                        .split('.')
+                        .next()
+                        .is_some_and(|inst| superseded.contains(inst))
+                });
+                if mentions_superseded {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let mut instances = String::new();
+    for (net_name, tap) in suggestion.shared_taps {
+        let _ = writeln!(
+            instances,
+            "        cluster_tap_{}_{net_name}: net {net_name} bind(radius: {}) place: ({}, {})",
+            suggestion.parent_instance, tap.bind_radius, tap.tap_position.0, tap.tap_position.1
+        );
+    }
+    // Only `.p1`/`.p2` sources are synthesized capacitor legs — a
+    // `{tap}.pin` source (§14.3(b) fallback's tap-to-IC-pin re-wire) refers
+    // to a pre-existing tap that is NOT one of `superseded_instances`, so it
+    // must not be declared as a new `Capacitor` instance.
+    let is_cap_leg = |pin: &str| pin == "p1" || pin == "p2";
+    let cap_names: std::collections::BTreeSet<&str> = suggestion
+        .cap_to_tap_connections
+        .iter()
+        .filter(|(from, _)| from.rsplit('.').next().is_some_and(is_cap_leg))
+        .filter_map(|(from, _)| from.split('.').next())
+        .collect();
+    for (cap_name, pos) in cap_names
+        .iter()
+        .zip(suggestion.cap_positions.iter().cycle())
+    {
+        let _ = writeln!(
+            instances,
+            "        {cap_name}: Capacitor(value: 100n) place: ({}, {})",
+            pos.0, pos.1
+        );
+    }
+
+    let mut connections = String::new();
+    for (from, to) in suggestion.cap_to_tap_connections {
+        let _ = writeln!(connections, "        {from} -> {to}");
+    }
+
+    let with_instances = pruned.replacen("instances {\n", &format!("instances {{\n{instances}"), 1);
+    with_instances.replacen(
+        "connections {\n",
+        &format!("connections {{\n{connections}"),
+        1,
+    )
+}
+
+/// Borrowed view over [`aelm_mcp::tools::decoupling_cluster::ClusterSuggestion`]
+/// so the oracle can be exercised without a public constructor.
+struct ClusterSuggestionView<'a> {
+    parent_instance: &'a str,
+    cap_positions: &'a [(i32, i32)],
+    shared_taps:
+        &'a std::collections::BTreeMap<String, aelm_mcp::tools::decoupling_cluster::SharedTap>,
+    cap_to_tap_connections: &'a [(String, String)],
+    superseded_instances: &'a [String],
+}
+
+impl<'a> From<&'a aelm_mcp::tools::decoupling_cluster::ClusterSuggestion>
+    for ClusterSuggestionView<'a>
+{
+    fn from(s: &'a aelm_mcp::tools::decoupling_cluster::ClusterSuggestion) -> Self {
+        Self {
+            parent_instance: &s.parent_instance,
+            cap_positions: &s.cap_positions,
+            shared_taps: &s.shared_taps,
+            cap_to_tap_connections: &s.cap_to_tap_connections,
+            superseded_instances: &s.superseded_instances,
+        }
+    }
+}
+
+/// Run `aelm check --stdin --json` on `source` and return `(error_count,
+/// full_json)`.
+async fn check_stdin(cli: &AelmCli, source: &str) -> (u64, serde_json::Value) {
+    let out = cli
+        .run_json(&["check", "--stdin", "--json"], Some(source))
+        .await
+        .expect("check --stdin should run");
+    let error_count = out
+        .get("data")
+        .and_then(|d| d.get("summary"))
+        .and_then(|s| s.get("error_count"))
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(u64::MAX);
+    (error_count, out)
+}
+
+/// Applicability oracle, materializing EVERY suggestion `suggest_placement`
+/// emits for a fixture, one at a time, and asserting the resulting DSL is
+/// 0-error AND free of `W_BIND_EMPTY`/`E_BIND_001` (a suggestion that
+/// "checks clean" only because a tap silently bound nothing, or silently
+/// lost a pin to cross-net ambiguity, is not actually applicable — §14.1
+/// MUST, §14.3 MUST).
+async fn assert_all_suggestions_are_applicable(cli: &AelmCli, source: &str) {
+    let r = tools::advanced::suggest_placement(cli, source, None, None, None).await;
+    assert!(is_success(&r), "suggest_placement should succeed");
+    let text = result_text(&r);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("valid JSON output");
+    let suggestions = json
+        .get("decoupling_cluster_suggestions")
+        .and_then(serde_json::Value::as_array)
+        .expect("decoupling_cluster_suggestions array");
+    assert!(
+        !suggestions.is_empty(),
+        "fixture should yield at least one suggestion to exercise the oracle: {text}"
+    );
+
+    for s in suggestions {
+        let owned = ParsedSuggestion::from_json(s);
+        let view = owned.as_view();
+        let materialized = materialize_suggestion(source, &view);
+        let (error_count, out) = check_stdin(cli, &materialized).await;
+        let parent_instance = &owned.parent_instance;
+        assert_eq!(
+            error_count, 0,
+            "materializing {parent_instance}'s suggestion must be 0-error: \
+             {materialized}\n---\n{out:?}"
+        );
+        let diagnostics = out
+            .get("diagnostics")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for d in &diagnostics {
+            let code = d
+                .get("code")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            assert!(
+                code != "W_BIND_EMPTY" && code != "E_BIND_001",
+                "materializing {parent_instance}'s suggestion must not \
+                 produce {code} (a bind tap that silently binds nothing, or \
+                 a cross-net ambiguity, is NOT an applicable suggestion): \
+                 {materialized}\n---\n{diagnostics:?}"
+            );
+        }
+    }
+}
+
+/// Owned parse of one `decoupling_cluster_suggestions[]` JSON entry, split
+/// out of `assert_all_suggestions_are_applicable` to stay under clippy's
+/// function-length lint.
+struct ParsedSuggestion {
+    parent_instance: String,
+    cap_positions: Vec<(i32, i32)>,
+    shared_taps: std::collections::BTreeMap<String, aelm_mcp::tools::decoupling_cluster::SharedTap>,
+    cap_to_tap_connections: Vec<(String, String)>,
+    superseded_instances: Vec<String>,
+}
+
+impl ParsedSuggestion {
+    fn from_json(s: &serde_json::Value) -> Self {
+        let parent_instance = s
+            .get("parent_instance")
+            .and_then(serde_json::Value::as_str)
+            .expect("parent_instance")
+            .to_string();
+        let cap_positions: Vec<(i32, i32)> = s
+            .get("cap_positions")
+            .and_then(serde_json::Value::as_array)
+            .expect("cap_positions")
+            .iter()
+            .map(|p| {
+                let arr = p.as_array().expect("pair");
+                (
+                    arr[0].as_i64().expect("x") as i32,
+                    arr[1].as_i64().expect("y") as i32,
+                )
+            })
+            .collect();
+        let shared_taps = s
+            .get("shared_taps")
+            .and_then(serde_json::Value::as_object)
+            .expect("shared_taps")
+            .iter()
+            .map(|(k, v)| {
+                let pos = v
+                    .get("tap_position")
+                    .and_then(|p| p.as_array())
+                    .expect("pos");
+                (
+                    k.clone(),
+                    aelm_mcp::tools::decoupling_cluster::SharedTap {
+                        tap_position: (
+                            pos[0].as_i64().expect("x") as i32,
+                            pos[1].as_i64().expect("y") as i32,
+                        ),
+                        bind_radius: v
+                            .get("bind_radius")
+                            .and_then(serde_json::Value::as_f64)
+                            .expect("bind_radius"),
+                    },
+                )
+            })
+            .collect();
+        let cap_to_tap_connections: Vec<(String, String)> = s
+            .get("cap_to_tap_connections")
+            .and_then(serde_json::Value::as_array)
+            .expect("cap_to_tap_connections")
+            .iter()
+            .map(|c| {
+                let arr = c.as_array().expect("pair");
+                (
+                    arr[0].as_str().expect("from").to_string(),
+                    arr[1].as_str().expect("to").to_string(),
+                )
+            })
+            .collect();
+        let superseded_instances: Vec<String> = s
+            .get("superseded_instances")
+            .and_then(serde_json::Value::as_array)
+            .expect("superseded_instances")
+            .iter()
+            .map(|v| v.as_str().expect("name").to_string())
+            .collect();
+        Self {
+            parent_instance,
+            cap_positions,
+            shared_taps,
+            cap_to_tap_connections,
+            superseded_instances,
+        }
+    }
+
+    fn as_view(&self) -> ClusterSuggestionView<'_> {
+        ClusterSuggestionView {
+            parent_instance: &self.parent_instance,
+            cap_positions: &self.cap_positions,
+            shared_taps: &self.shared_taps,
+            cap_to_tap_connections: &self.cap_to_tap_connections,
+            superseded_instances: &self.superseded_instances,
+        }
+    }
+}
+
+#[tokio::test]
+async fn test_suggest_placement_two_ic_gnd_proximity_suggestions_are_applicable() {
+    assert_all_suggestions_are_applicable(
+        &cli(),
+        &decoupling_cluster_two_ic_gnd_proximity_source(),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_suggest_placement_decoupling_cluster_fixture_suggestions_are_applicable() {
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/decoupling_cluster.aelm"
+    ))
+    .expect("fixture decoupling_cluster.aelm");
+    assert_all_suggestions_are_applicable(&cli(), &source).await;
+}
+
+/// t53.2 rework round 4 BLOCKER regression: the reviewer's exact repro —
+/// `decoupling_cluster_multi_power_net.aelm`'s two same-parent power-net
+/// clusters (`VCC_3V3`, `DVDD_CORE`) land their tap radii close enough
+/// (1 grid unit apart, same radius) that BOTH could reach a third pin,
+/// producing `E_BIND_001` at materialization — a case
+/// `check_cluster_separation`'s single-net predicate cannot see at all
+/// (§14.1 branch (e)). Runs the full applicability oracle against this
+/// exact fixture, not just the self-referential geometry assertions
+/// `test_suggest_placement_multi_power_net_clusters_do_not_collide` checks.
+#[tokio::test]
+async fn test_suggest_placement_multi_power_net_suggestions_are_applicable() {
+    assert_all_suggestions_are_applicable(&cli(), &decoupling_cluster_multi_power_net_source())
+        .await;
 }
 
 #[tokio::test]

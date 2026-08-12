@@ -32,7 +32,10 @@ pub async fn extract_netlist(cli: &AelmCli, source: &str, module: Option<&str>) 
     }
 }
 
-/// `extract_bom` — bill of materials grouped by part and value.
+/// `extract_bom` — bill of materials grouped by part and value. Each entry
+/// includes `mpn`/`manufacturer`/`datasheet` when the part's `metadata{}`
+/// block defines them (t40.4) — this is a verbatim passthrough of the CLI's
+/// JSON envelope, so the field set tracks `aelm analyze bom --json` exactly.
 /// CLI: `aelm analyze bom --stdin --json [--module <m>]`
 pub async fn extract_bom(cli: &AelmCli, source: &str, module: Option<&str>) -> CallToolResult {
     let mut args = vec!["analyze", "bom", "--stdin", "--json"];

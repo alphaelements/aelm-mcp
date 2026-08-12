@@ -57,6 +57,25 @@ pub struct RenderPngArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SuggestPlacementArgs {
+    /// Aelm circuit source (`.aelm` text).
+    pub source: String,
+    /// Decoupling cluster: distance (grid units) from the target IC's edge
+    /// to the capacitor row (default 6.0, BD-Layout.md §14.2
+    /// `DEFAULT_CLUSTER_OFFSET`).
+    #[serde(default)]
+    pub cluster_offset: Option<f64>,
+    /// Decoupling cluster: pitch (grid units) between adjacent capacitors
+    /// in the row (default 3.0, §14.2 `DEFAULT_CLUSTER_PITCH`).
+    #[serde(default)]
+    pub cluster_pitch: Option<f64>,
+    /// Decoupling cluster: distance (grid units) from the target IC pin to
+    /// the shared `bind` tap (default 10.0, §14.2 `DEFAULT_TAP_OFFSET`).
+    #[serde(default)]
+    pub tap_offset: Option<f64>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct NameArgs {
     /// The part / symbol / example name.
     pub name: String,
@@ -179,6 +198,45 @@ pub struct ConnectionArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CreateGroupArgs {
+    /// Aelm circuit source (`.aelm` text).
+    pub source: String,
+    /// Current `.astyle` stylesheet text, if any (e.g. carried forward from
+    /// a previous `apply_create_group`/`apply_ungroup` response's
+    /// `data.astyle_source`). Omit to start from an empty stylesheet.
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+    /// Member ids: any mix of instance / block / net-tap names.
+    pub member_ids: Vec<String>,
+    /// New group name (must not collide with an existing group).
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct UngroupArgs {
+    /// Aelm circuit source (`.aelm` text).
+    pub source: String,
+    /// Current `.astyle` stylesheet text containing the group to remove
+    /// (typically the `data.astyle_source` from the call that created it).
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+    /// Group name to remove.
+    pub group_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PromoteGroupArgs {
+    /// Aelm circuit source (`.aelm` text).
+    pub source: String,
+    /// Current `.astyle` stylesheet text containing the group to promote
+    /// (typically the `data.astyle_source` from the call that created it).
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+    /// Group name to promote to a `block(shape: none)` instance.
+    pub group_name: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ScaffoldArgs {
     /// Module name for the generated skeleton.
     pub module: String,
@@ -261,6 +319,60 @@ pub struct LibraryPathArg {
 pub struct SvgArg {
     /// SVG artwork to compile into a symbol block.
     pub svg: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CatalogSearchArgs {
+    /// Case-insensitive stable-ID query.
+    pub query: String,
+    /// Local immutable `index-v1.json` catalog. Read-only tools never fetch it.
+    pub catalog: String,
+    /// Optional project `.aproj`; its existing lock is displayed only.
+    #[serde(default)]
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct CatalogInfoArgs {
+    /// Stable public part or module ID.
+    pub id: String,
+    /// Local immutable `index-v1.json` catalog. Read-only tools never fetch it.
+    pub catalog: String,
+    /// Optional project `.aproj`; its existing lock is displayed only.
+    #[serde(default)]
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct FetchLibrariesArgs {
+    /// Project `.aproj` file to resolve; this operation can write its adjacent lockfile.
+    pub project: String,
+    /// Local immutable `index-v1.json` catalog used for explicit resolution.
+    pub catalog: String,
+    /// Optional CLI Git-cache root override.
+    #[serde(default)]
+    pub cache_dir: Option<String>,
+    /// Forbid network access and use already cached immutable objects only.
+    #[serde(default)]
+    pub offline: bool,
+    /// Refuse any resolution that would modify the existing lockfile.
+    #[serde(default)]
+    pub locked: bool,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct InstantiateModuleArgs {
+    /// New local instance identifier, for example `DEC1`.
+    pub instance: String,
+    /// Imported module definition identifier from `get_module` metadata.
+    pub definition: String,
+    /// Instance X coordinate in grid units.
+    pub x: f64,
+    /// Instance Y coordinate in grid units.
+    pub y: f64,
+    /// Optional clockwise rotation in degrees (default 0).
+    #[serde(default)]
+    pub rotation: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -404,7 +516,7 @@ impl AelmMcpServer {
     }
 
     #[tool(
-        description = "Generate a bill of materials grouped by part and value, with footprints and reference designators."
+        description = "Generate a bill of materials grouped by part and value, with footprints, reference designators, and procurement metadata (mpn/manufacturer/datasheet) when the part defines a metadata{} block."
     )]
     async fn extract_bom(&self, Parameters(a): Parameters<AnalyzeArgs>) -> CallToolResult {
         tools::project::extract_bom(&self.cli, &a.source, a.module.as_deref()).await
@@ -467,6 +579,52 @@ impl AelmMcpServer {
         tools::edit::apply_delete_connection(&self.cli, &a.source, &a.from_pin, &a.to_pin).await
     }
 
+    #[tool(
+        description = "Build a new .astyle group from member_ids (any mix of instance/block/net-tap names). Metadata-only edit: never touches .aelm, never triggers a pipeline re-layout. Pass the current astyle_source (e.g. from a prior call's data.astyle_source) to compose with existing groups; omitted, it starts from an empty stylesheet. Returns the modified .astyle source as data.astyle_source."
+    )]
+    async fn apply_create_group(
+        &self,
+        Parameters(a): Parameters<CreateGroupArgs>,
+    ) -> CallToolResult {
+        tools::edit::apply_create_group(
+            &self.cli,
+            &a.source,
+            a.astyle_source.as_deref(),
+            &a.member_ids,
+            &a.name,
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Remove a named group from .astyle. Metadata-only edit: never touches .aelm. Pass the astyle_source containing the group to remove (e.g. from the apply_create_group call that built it) — without it there is no group to find. Returns the modified .astyle source as data.astyle_source."
+    )]
+    async fn apply_ungroup(&self, Parameters(a): Parameters<UngroupArgs>) -> CallToolResult {
+        tools::edit::apply_ungroup(
+            &self.cli,
+            &a.source,
+            a.astyle_source.as_deref(),
+            &a.group_name,
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Promote a named .astyle group to a block(shape: none) instance (one-way, explicit-only — never an implicit side effect of grouping). Rewrites every member's place: from module-world to block-local grid coordinates in .aelm, appends the new block declaration, and removes the group's entry from .astyle. Never rewires ConnectionDefs crossing the new block boundary — inspect data.affected_connections and confirm with the user before calling this if you care about that. Pass the astyle_source containing the group to promote (e.g. from the apply_create_group call that built it). Returns the modified sources as data.aelm_source / data.astyle_source and the affected connections as data.affected_connections."
+    )]
+    async fn apply_promote_group(
+        &self,
+        Parameters(a): Parameters<PromoteGroupArgs>,
+    ) -> CallToolResult {
+        tools::edit::apply_promote_group(
+            &self.cli,
+            &a.source,
+            a.astyle_source.as_deref(),
+            &a.group_name,
+        )
+        .await
+    }
+
     // ── Generation (Phase 2) ────────────────────────────────────────────
 
     #[tool(
@@ -516,9 +674,22 @@ impl AelmMcpServer {
         tools::advanced::preview_style(&self.cli, &a.source, a.theme.as_deref()).await
     }
 
-    #[tool(description = "Suggest placement: list instances missing an explicit place: hint.")]
-    async fn suggest_placement(&self, Parameters(a): Parameters<SourceArgs>) -> CallToolResult {
-        tools::advanced::suggest_placement(&self.cli, &a.source).await
+    #[tool(
+        description = "Suggest placement: list instances missing an explicit place: hint, and \
+                        propose decoupling-capacitor cluster layouts (BD-Layout.md §14)."
+    )]
+    async fn suggest_placement(
+        &self,
+        Parameters(a): Parameters<SuggestPlacementArgs>,
+    ) -> CallToolResult {
+        tools::advanced::suggest_placement(
+            &self.cli,
+            &a.source,
+            a.cluster_offset,
+            a.cluster_pitch,
+            a.tap_offset,
+        )
+        .await
     }
 
     #[tool(
@@ -551,6 +722,66 @@ impl AelmMcpServer {
     #[tool(description = "Compile SVG artwork into an Aelm symbol block.")]
     async fn compile_svg_to_symbol(&self, Parameters(a): Parameters<SvgArg>) -> CallToolResult {
         tools::library::compile_svg_to_symbol(&self.cli, &a.svg).await
+    }
+
+    #[tool(
+        description = "Search a local public part catalog by stable ID. Read-only: no network access and no file writes."
+    )]
+    async fn search_libraries(
+        &self,
+        Parameters(a): Parameters<CatalogSearchArgs>,
+    ) -> CallToolResult {
+        tools::library::search_libraries(&self.cli, &a.query, &a.catalog, a.project.as_deref())
+            .await
+    }
+
+    #[tool(
+        description = "Get immutable version, locator, and dependency metadata for a local public part catalog entry. Read-only: no network access and no file writes."
+    )]
+    async fn get_library_info(&self, Parameters(a): Parameters<CatalogInfoArgs>) -> CallToolResult {
+        tools::library::get_library_info(&self.cli, &a.id, &a.catalog, a.project.as_deref()).await
+    }
+
+    #[tool(
+        description = "Explicitly resolve a project against a catalog and hydrate its immutable library cache. This can write aelm.lock/cache and may use the network unless offline is true."
+    )]
+    async fn fetch_libraries(
+        &self,
+        Parameters(a): Parameters<FetchLibrariesArgs>,
+    ) -> CallToolResult {
+        tools::library::fetch_libraries(
+            &self.cli,
+            &a.project,
+            &a.catalog,
+            a.cache_dir.as_deref(),
+            a.offline,
+            a.locked,
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Search a local public routed-module catalog by stable ID. Read-only: no network access and no file writes."
+    )]
+    async fn search_modules(&self, Parameters(a): Parameters<CatalogSearchArgs>) -> CallToolResult {
+        tools::library::search_modules(&self.cli, &a.query, &a.catalog, a.project.as_deref()).await
+    }
+
+    #[tool(
+        description = "Get immutable version, locator, definition, and dependency metadata for a local public routed-module catalog entry. Read-only: no network access and no file writes."
+    )]
+    async fn get_module(&self, Parameters(a): Parameters<CatalogInfoArgs>) -> CallToolResult {
+        tools::library::get_module(&self.cli, &a.id, &a.catalog, a.project.as_deref()).await
+    }
+
+    #[tool(
+        description = "Generate a placement-ready module instance source line. Does not fetch, modify files, or use the network; import the fetched module definition separately."
+    )]
+    async fn instantiate_module(
+        &self,
+        Parameters(a): Parameters<InstantiateModuleArgs>,
+    ) -> CallToolResult {
+        tools::library::instantiate_module(&a.instance, &a.definition, a.x, a.y, a.rotation)
     }
 }
 

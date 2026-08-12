@@ -50,6 +50,13 @@ fn rc_source() -> String {
     .expect("fixture")
 }
 
+fn public_catalog() -> String {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../aelm/registry/index-v1.json")
+        .to_string_lossy()
+        .into_owned()
+}
+
 #[derive(Debug, Clone, Default)]
 struct DummyClient;
 
@@ -127,6 +134,63 @@ async fn test_mcp_tools_list() {
         tools.iter().any(|t| t.name == "analyze_geometry"),
         "analyze_geometry should be registered in tools/list"
     );
+    for name in [
+        "search_libraries",
+        "get_library_info",
+        "fetch_libraries",
+        "search_modules",
+        "get_module",
+        "instantiate_module",
+    ] {
+        assert!(
+            tools.iter().any(|tool| tool.name == name),
+            "{name} should be registered in tools/list"
+        );
+    }
+    client.cancel().await.expect("cancel");
+}
+
+#[tokio::test]
+async fn test_mcp_public_module_discovery_and_placement_are_read_only() {
+    let (client, _server) = setup().await;
+    let catalog = public_catalog();
+
+    let search = client
+        .call_tool(
+            CallToolRequestParams::new("search_modules").with_arguments(
+                serde_json::json!({ "query": "iovdd", "catalog": catalog })
+                    .as_object()
+                    .expect("search args")
+                    .clone(),
+            ),
+        )
+        .await
+        .expect("search_modules");
+    assert_eq!(search.is_error, Some(false));
+    assert!(tool_text(&search).contains("@aelm/pochi-dio/iovdd-decoupling"));
+
+    let place = client
+        .call_tool(
+            CallToolRequestParams::new("instantiate_module").with_arguments(
+                serde_json::json!({
+                    "instance": "DEC1",
+                    "definition": "IovddDecoupling",
+                    "x": 8.0,
+                    "y": -4.0,
+                    "rotation": 90
+                })
+                .as_object()
+                .expect("placement args")
+                .clone(),
+            ),
+        )
+        .await
+        .expect("instantiate_module");
+    assert_eq!(place.is_error, Some(false));
+    let text = tool_text(&place);
+    assert!(text.contains("DEC1: IovddDecoupling place: (8, -4) rot: 90"));
+    assert!(text.contains("\"network\": false"));
+    assert!(text.contains("\"writes\": false"));
     client.cancel().await.expect("cancel");
 }
 
@@ -584,6 +648,269 @@ async fn test_mcp_call_apply_mirror() {
         .await
         .expect("call_tool apply_mirror");
     assert_eq!(result.is_error, Some(false));
+    client.cancel().await.expect("cancel");
+}
+
+/// Extract `data.astyle_source` from a group tool's JSON envelope response.
+fn astyle_source_from_tool_result(result: &rmcp::model::CallToolResult) -> String {
+    let text = tool_text(result);
+    let value: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("response is not JSON: {e}: {text}"));
+    value["data"]["astyle_source"]
+        .as_str()
+        .unwrap_or_else(|| panic!("response has no data.astyle_source: {text}"))
+        .to_string()
+}
+
+#[tokio::test]
+async fn test_mcp_call_apply_create_group() {
+    let (client, _server) = setup().await;
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("apply_create_group").with_arguments(
+                serde_json::json!({
+                    "source": rc_source(),
+                    "member_ids": ["R1", "C1"],
+                    "name": "RC_PAIR"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_create_group");
+    assert_eq!(result.is_error, Some(false));
+    let text = tool_text(&result);
+    assert!(text.contains("RC_PAIR"));
+    client.cancel().await.expect("cancel");
+}
+
+#[tokio::test]
+async fn test_mcp_call_apply_create_group_rejects_name_collision() {
+    // Round-trip astyle_source through the real MCP protocol boundary
+    // (JSON-RPC call/response), not just the tool function directly, so the
+    // `astyle_source` parameter's server.rs wiring is exercised too.
+    let (client, _server) = setup().await;
+    let created = client
+        .call_tool(
+            CallToolRequestParams::new("apply_create_group").with_arguments(
+                serde_json::json!({
+                    "source": rc_source(),
+                    "member_ids": ["R1"],
+                    "name": "RC_PAIR"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_create_group");
+    assert_eq!(created.is_error, Some(false));
+    let astyle = astyle_source_from_tool_result(&created);
+
+    let collision = client
+        .call_tool(
+            CallToolRequestParams::new("apply_create_group").with_arguments(
+                serde_json::json!({
+                    "source": rc_source(),
+                    "astyle_source": astyle,
+                    "member_ids": ["C1"],
+                    "name": "RC_PAIR"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_create_group (collision)");
+
+    assert_eq!(
+        collision.is_error,
+        Some(true),
+        "creating a group with a name already in astyle_source must fail"
+    );
+    client.cancel().await.expect("cancel");
+}
+
+#[tokio::test]
+async fn test_mcp_call_apply_ungroup_round_trip() {
+    let (client, _server) = setup().await;
+    let created = client
+        .call_tool(
+            CallToolRequestParams::new("apply_create_group").with_arguments(
+                serde_json::json!({
+                    "source": rc_source(),
+                    "member_ids": ["R1", "C1"],
+                    "name": "RC_PAIR"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_create_group");
+    assert_eq!(created.is_error, Some(false));
+    let astyle = astyle_source_from_tool_result(&created);
+
+    let ungrouped = client
+        .call_tool(
+            CallToolRequestParams::new("apply_ungroup").with_arguments(
+                serde_json::json!({
+                    "source": rc_source(),
+                    "astyle_source": astyle,
+                    "group_name": "RC_PAIR"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_ungroup");
+
+    assert_eq!(
+        ungrouped.is_error,
+        Some(false),
+        "apply_ungroup should succeed when the group exists in astyle_source"
+    );
+    let updated_astyle = astyle_source_from_tool_result(&ungrouped);
+    assert!(
+        !updated_astyle.contains("RC_PAIR"),
+        "removed group name must not remain: {updated_astyle}"
+    );
+    client.cancel().await.expect("cancel");
+}
+
+/// Source with two members that both carry an *absolute* `place:` (unlike
+/// `rc_source()`'s `C1`, which is pin-relative and therefore ineligible for
+/// promote — see the IR-layer module doc on `aelm_ir::promote`).
+fn absolute_placed_source() -> String {
+    "part Resistor { pins { a: passive @1 b: passive @2 } }\n\
+     module Demo {\n    \
+         instances {\n        \
+             R1: Resistor place: (0, 0)\n        \
+             R2: Resistor place: (4, 0)\n    \
+         }\n\
+     }\n"
+    .to_string()
+}
+
+#[tokio::test]
+async fn test_mcp_call_apply_promote_group_round_trip() {
+    let (client, _server) = setup().await;
+    let created = client
+        .call_tool(
+            CallToolRequestParams::new("apply_create_group").with_arguments(
+                serde_json::json!({
+                    "source": absolute_placed_source(),
+                    "member_ids": ["R1", "R2"],
+                    "name": "BANK"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_create_group");
+    assert_eq!(created.is_error, Some(false));
+    let astyle = astyle_source_from_tool_result(&created);
+
+    let promoted = client
+        .call_tool(
+            CallToolRequestParams::new("apply_promote_group").with_arguments(
+                serde_json::json!({
+                    "source": absolute_placed_source(),
+                    "astyle_source": astyle,
+                    "group_name": "BANK"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_promote_group");
+
+    assert_eq!(
+        promoted.is_error,
+        Some(false),
+        "apply_promote_group should succeed when the group exists in astyle_source"
+    );
+    let text = tool_text(&promoted);
+    let value: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("response is not JSON: {e}: {text}"));
+    let aelm_source = value["data"]["aelm_source"]
+        .as_str()
+        .expect("data.aelm_source present");
+    assert!(
+        aelm_source.contains("BANK: block(shape: none) {"),
+        "promoted .aelm must contain the new block: {aelm_source}"
+    );
+    assert!(
+        aelm_source.contains("R1: Resistor place: (-2, 0)"),
+        "R1 should be re-anchored relative to the block's centre-based origin: {aelm_source}"
+    );
+    let updated_astyle = value["data"]["astyle_source"]
+        .as_str()
+        .expect("data.astyle_source present");
+    assert!(
+        !updated_astyle.contains("BANK"),
+        "promoted group must be removed from .astyle: {updated_astyle}"
+    );
+    let affected = value["data"]["affected_connections"]
+        .as_array()
+        .expect("data.affected_connections present");
+    assert!(
+        affected.is_empty(),
+        "isolated group has no affected connections: {affected:?}"
+    );
+    client.cancel().await.expect("cancel");
+}
+
+#[tokio::test]
+async fn test_mcp_call_apply_promote_group_missing_group_is_error() {
+    let (client, _server) = setup().await;
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("apply_promote_group").with_arguments(
+                serde_json::json!({
+                    "source": rc_source(),
+                    "group_name": "GHOST_GROUP"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_promote_group");
+    assert_eq!(result.is_error, Some(true));
+    client.cancel().await.expect("cancel");
+}
+
+#[tokio::test]
+async fn test_mcp_call_apply_ungroup_nonexistent_group_is_error() {
+    let (client, _server) = setup().await;
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("apply_ungroup").with_arguments(
+                serde_json::json!({
+                    "source": rc_source(),
+                    "group_name": "GHOST_GROUP"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool apply_ungroup");
+    assert_eq!(result.is_error, Some(true));
     client.cancel().await.expect("cancel");
 }
 

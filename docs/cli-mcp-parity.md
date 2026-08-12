@@ -1,0 +1,153 @@
+# CLI / MCP Capability Parity Table
+
+**Purpose**: The `interactive_capability_matrix.rs` pattern
+(`crates/aelm-render-interactive/tests/interactive_capability_matrix.rs`)
+keeps VSCode manual verification from silently diverging from the
+automated pipeline. This document + `scripts/check-cli-mcp-parity.sh`
+extend the same idea to the **CLI ⇔ MCP** boundary: "can everything the
+`aelm` CLI does also be done through an `aelm-mcp` tool, and vice versa?"
+
+This is not optional documentation — CLAUDE.md's "MCP Tool Sync
+(MANDATORY)" rule requires every DSL/IR/CLI/render change to include MCP
+tool updates in the same branch. This table is the audit surface that
+rule is checked against: when a new CLI subcommand is added, the reviewer
+(and `scripts/check-cli-mcp-parity.sh`) can point at a concrete row that
+must gain an MCP mapping (or an explicit, justified "intentional gap"
+entry) before the branch ships.
+
+Maintenance: `scripts/check-cli-mcp-parity.sh` extracts the CLI subcommand
+list from the real built `aelm` binary's own `--help` output (recursing
+one level into `lib`/`parts`/`symbols`/`examples`/`analyze`) and the MCP
+tool list from `aelm-mcp/src/server.rs`'s `#[tool(...)]`-annotated
+methods, and fails if either list contains an entry this table does not
+mention anywhere. **Update this table in the same commit** that
+adds/removes a CLI subcommand or MCP tool. Run it with:
+
+```bash
+cargo build -p aelm-cli --bin aelm   # from the aelm/ repo root
+scripts/check-cli-mcp-parity.sh
+```
+
+`scripts/test-check-cli-mcp-parity.sh` is this script's own regression
+harness (fake binary/doc fixtures, no dependency on a real build).
+
+**A note on "success" at two levels**: for envelope-producing tools
+(`validate`, `parse`, `analyze_*`, etc.), `CallToolResult::is_error` is
+**transport-level** ("did the tool call itself execute", always `false`
+here by design — DRC/parse failures are surfaced as in-band diagnostics,
+never a protocol error, see `error_result`'s doc comment in
+`aelm-mcp/src/tools/mod.rs`). The circuit-level pass/fail verdict is the
+JSON envelope's own `success` field (`{ "success": bool, "data", "diagnostics" }`),
+which is what must be compared against the CLI's exit-code-derived
+`success` for parity purposes. `cli_mcp_parity_matrix.rs`'s
+`envelope_success()` helper checks the right level; comparing
+`is_error` directly is a common mistake when writing new parity tests.
+
+## §1 Full parity (CLI ⇔ MCP, same capability)
+
+| CLI command | MCP tool | Notes |
+|---|---|---|
+| `check` | `validate` | MCP omits `--strict-feature-version` (see §3) |
+| `fmt` (no `--check`) | `format` | See §3 for the `--check`-only gap |
+| `parse` | `parse` | |
+| `render` / `export-svg` | `render_svg` | via `pipeline --stages render --render-format svg` |
+| `export-png` | `render_png` | via `pipeline --stages render --render-format png` |
+| `symbols render` (no `--params`) | `render_symbol` | See §3 for parametric-symbol gap |
+| `parts list` | `list_parts` | |
+| `parts search` | `search_parts` | |
+| `parts info` (no `--from`) | `get_part_info` | See §3 for custom-`.alib`-path gap |
+| `symbols list` (no `--scan-project`) | `list_symbols` | See §3 |
+| `symbols info` (no `--from`/`--params`) | `get_symbol_info` | See §3 |
+| `examples list` | `list_examples` | |
+| `examples get` | `get_example` | |
+| `analyze summary` | `analyze_project` | |
+| `analyze netlist` | `extract_netlist` | |
+| `analyze bom` | `extract_bom` | |
+| `analyze connectivity` | `analyze_connectivity` | |
+| `analyze extract` | `extract_subcircuit` | |
+| `analyze geometry` | `analyze_geometry` | |
+| `apply-move` | `apply_move` | |
+| `apply-rotate` | `apply_rotate` | |
+| `apply-mirror` | `apply_mirror` | |
+| `apply-add-connection` | `apply_add_connection` | |
+| `apply-delete-connection` | `apply_delete_connection` | |
+| `apply-create-group` | `apply_create_group` | |
+| `apply-ungroup` | `apply_ungroup` | |
+| `apply-promote-group` | `apply_promote_group` | |
+| `lib validate` | `validate_library` | |
+| `lib compile --to-aelm` (SVG → symbol only) | `compile_svg_to_symbol` | See §3 for the other `lib compile` conversion directions |
+| `lib search` (with `--kind part`) | `search_libraries` | Local catalog only; read-only |
+| `lib info` (with `--kind part`) | `get_library_info` | Local catalog only; includes immutable locators |
+| `lib fetch` | `fetch_libraries` | Explicit side effect: may write lock/cache and use the network |
+| `lib search` (with `--kind module`) | `search_modules` | Local catalog only; read-only |
+| `lib info` (with `--kind module`) | `get_module` | Local catalog only; includes definition and dependency metadata |
+
+## §2 MCP-only capabilities (no CLI equivalent — intentional, not a gap)
+
+These are MCP value-adds that compose multiple CLI stages or embed
+knowledge (pattern library, similarity ranking) that has no single-shot
+CLI subcommand. Not a parity gap: the CLI's job is direct, scriptable
+circuit operations; the MCP server's job additionally includes agent-
+facing conveniences.
+
+| MCP tool | What it does |
+|---|---|
+| `scaffold_circuit` | Generate a skeleton module from a part list and validate it in one call |
+| `diff_circuits` | Structural diff between two circuit sources |
+| `render_batch` | Render multiple circuits to SVG concurrently |
+| `preview_style` | Render the same circuit light + dark for comparison |
+| `suggest_placement` | Decoupling-cluster placement suggestions |
+| `evaluate_calc` | Evaluate a `calcs {}` block's formulas standalone |
+| `suggest_circuit_pattern` | Query the embedded circuit-pattern library |
+| `find_similar_circuits` | Rank candidate circuits by topological similarity |
+| `instantiate_module` | Produce an `instances {}` source line from an already-imported module definition; never fetches or writes files |
+| `get_dsl_reference` | Serve this repo's `docs/*.md` reference set |
+| `design_circuit`, `review_circuit`, `debug_drc`, `select_parts`, `learn_aelm`, `explain_circuit`, `interactive_design` (prompts) | Guided agent workflows, not circuit operations |
+
+## §3 CLI-only capabilities (no MCP equivalent — parity gaps)
+
+Each row here is a candidate handoff task (CLAUDE.md "MCP Tool Sync" debt).
+This developer report lists them for the session manager to triage; adding
+the row does not itself close the gap.
+
+| CLI command | Why it has no MCP tool today | Impact |
+|---|---|---|
+| `migrate` | No MCP tool wraps `aelm migrate` (add `# aelm-version:` header) | An MCP-driven agent cannot version-stamp a file without shelling out |
+| `layout` | No MCP tool dumps the layout-stage JSON (component `world_position`, pin coordinates) | Geometry-dependent MCP workflows must go through `analyze_geometry` instead, which has a different (findings-first) shape — no direct equivalent of raw pin coords |
+| `apply-lock` | No MCP tool | Lock-level changes (`unlocked`/`group_locked`/.../`full_locked`) are not reachable from MCP |
+| `apply-wire-reconnect` | No MCP tool | Reconnecting an existing wire endpoint is not reachable from MCP (only add/delete connection are) |
+| `apply-update-waypoints` | No MCP tool | Setting/clearing `via:` routing waypoints is not reachable from MCP |
+| `apply-toggle-note-visibility` | No MCP tool | |
+| `apply-note-move` | No MCP tool | |
+| `apply-note-rotate` | No MCP tool | |
+| `apply-note-lock` | No MCP tool | |
+| `apply-note-delete` | No MCP tool | The 5 `apply-note-*` commands (#189 follow-up) have zero MCP coverage — an MCP-only agent cannot manipulate notes at all beyond what `apply_create_group`/etc. touch incidentally |
+| `lib compile` (`--to-json`, `.alib`⇄JSON conversion) | `compile_svg_to_symbol` only covers SVG → `.alib symbol {}`; the reverse and `.alib`⇄JSON directions are not exposed | Library-authoring round-trips need the CLI directly |
+| `lib update` | No MCP update tool; agents can use explicit `fetch_libraries` for initial/locked resolution only | Version-changing selection remains a deliberate CLI operation |
+| `lib list` | No MCP lock-list tool; search/info expose catalog discovery and a project lock marker | Low impact: agents can inspect a known ID without mutating state |
+| `fmt --check` | `format` MCP tool always returns the reformatted text; there is no MCP way to ask "is this already formatted?" without diffing the result client-side | Minor — the information is derivable, but not as a single call |
+| `symbols render --params`, `symbols info --params` | `render_symbol`/`get_symbol_info` MCP tools take only `name` (see `NameArgs`, `aelm-mcp/src/server.rs`) | Parametric symbols (e.g. `op_amp` with `left`/`right` pin counts) cannot be rendered/inspected with non-default params via MCP |
+| `parts info --from`, `symbols list --scan-project`, `symbols info --from` | MCP args structs (`PartInfoArgs`, `CategoryArgs`, `NameArgs`) have no `from`/`scan_project` field | Library-authoring workflows that need to inspect an unpublished `.alib` file must use the CLI |
+| `check --strict-feature-version` | `validate` MCP tool always runs `aelm check --stdin --json` with no way to pass this flag | The lefthook pre-push strict-mode check is CLI-only, which is fine for a CI gate but means MCP `validate` cannot reproduce the exact gate an agent's push will hit |
+| `check --include-geometry` | `validate` MCP tool always runs `aelm check --stdin --json` with no way to pass this flag (t103.2) | An MCP-driven agent cannot get `DRC-W007` (pin-wire-crossing) folded into `validate`'s diagnostics — it must call `analyze_geometry` separately and interpret `pin-wire-crossing` findings itself. Intentional for now: this is an opt-in, layout/routing-cost L2 check, not part of the default DRC contract `validate` promises |
+| `pipeline` | Not a real gap — every stage (`parse`/`check`/`render`) already has an MCP tool; `pipeline` exists purely as a same-process perf optimization (Issue #210) with no capability of its own | Documented here so `check-cli-mcp-parity.sh` does not flag it as a false-positive gap |
+| `generate-bench-fixture` | Not a real gap — a dev/CI-only tool (t97) that synthesizes a synthetic benchmark circuit fixture for the L6 perf-bench harness (`scripts/bench-smoke.sh`, `aelm_render::bench_fixture_gen`); it has no circuit-design use case and is intentionally not exposed as an MCP tool | Documented here so `check-cli-mcp-parity.sh` does not flag it as a false-positive gap |
+
+## §4 GUI-only capabilities (no CLI/MCP equivalent)
+
+Interactive-only operations covered by
+`interactive_capability_matrix.rs`'s capability set (`Movable`,
+`Rotatable`, `Mirrorable`, `Lockable`, `Drillable`, `Expandable`,
+`Highlightable`, `ToggleVisibility`, `Editable`) map to CLI `apply-*`
+commands one-for-one **except**:
+
+| GUI gesture | CLI/MCP equivalent |
+|---|---|
+| Drag-select (marquee) → multi-select | No direct CLI/MCP call — `apply-create-group` takes an explicit `member_ids` list instead of a spatial selection |
+| Click-to-drill-down (`Drillable`) | No CLI/MCP call renders a drilled-down view directly; `render`/`render_svg` always render the full module. Drilling down is a WebView-only navigation concept, not a data mutation, so this is not classed as a mutation-parity gap |
+| Inline double-click edit (`Editable`, calc vars) | No CLI/MCP call edits a `calcs { VAR: var ... }` value in place — must hand-edit the `.aelm` source |
+
+These three are UI-navigation or spatial-selection conveniences without a
+`.aelm`/`.astyle` source mutation behind them (except inline edit, which
+is a real gap — editing a calc var's value has no `apply-*` command at
+all, CLI or MCP).

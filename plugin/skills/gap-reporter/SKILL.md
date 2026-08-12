@@ -81,9 +81,10 @@ in the template format above. They can file it as a GitLab issue.
 These are friction points discovered during the PochiDio design session
 (2026-07-27). They may already be tracked — check before re-filing.
 
-1. **stdlib Photodiode duplicate** — defined in both `semiconductor.alib`
-   (`anode`/`cathode`) and `optical.alib` (`a`/`k`). Confusing.
-   Category: `missing-part`. Severity: FRICTION.
+1. ~~**stdlib Photodiode duplicate**~~ — RESOLVED (t43): Photodiode /
+   Phototransistor / Optocoupler are now defined exclusively in
+   `optical.alib` (pins `a`/`k`/`c`/`e`); the `semiconductor.alib` copy was
+   removed. Category: `missing-part`. Severity: FRICTION.
 
 2. **Project-level render** — `aelm render` only accepts `.aelm`, not
    `.aproj`. No batch render for multi-sheet projects.

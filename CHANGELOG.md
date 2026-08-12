@@ -7,6 +7,21 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Decoupling capacitor cluster placement suggestions (t53.2/t53.3/t53.4,
+  `wiki/Specification/BD-Layout.md` §14).** `suggest_placement` now returns a
+  `decoupling_cluster_suggestions` array proposing a compact `bind`-tap
+  cluster layout (one shared tap per net instead of one per capacitor) for
+  every power/ground IC pin already wired to a bypass capacitor. Clustering
+  is per `(parent_instance, net_name)` — the same net on two different ICs
+  never merges into one cluster, and one IC with multiple power rails (e.g.
+  `VCC_3V3` + `DVDD_CORE`) gets one cluster per rail. Separation between
+  clusters (own vs. sibling proposals, and vs. pre-existing file taps) is
+  enforced at proposal-generation time via `check_cluster_separation`
+  (§14.1), never deferred to DRC — a candidate tap that would win a
+  different cluster's target pin falls back to an explicit per-leg wire
+  instead of a shared `bind` tap. `cluster_offset` / `cluster_pitch` /
+  `tap_offset` (grid units, default 6.0 / 3.0 / 10.0) are optional
+  `suggest_placement` arguments for tuning the layout.
 - **`scaffold_circuit` implicit-supply auto-bind (t52.9).** Scaffolded parts
   with `power` / `ground` pins now get a `net <NAME> bind` net tap (plus the
   matching `nets {}` declaration) instead of being left unwired. The

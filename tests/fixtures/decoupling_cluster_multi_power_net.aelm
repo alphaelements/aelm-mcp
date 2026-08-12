@@ -1,0 +1,59 @@
+# aelm-version: 0.7.0
+// §14.1: "1つのICが複数の異なる電源ネット（例: VCC_3V3 と DVDD_CORE）を
+// 持つ場合は、ネットごとに別クラスタになる". `U1` has two independent
+// power rails (`vcc1`/VCC_3V3, `vcc2`/DVDD_CORE), each decoupled by its own
+// capacitor, plus a single GND pin wired directly to a tap (structural
+// fallback complementary net, mirrors `mcu.aelm`'s `gnd_N` pattern). Both
+// power pins land on the SAME symbol edge (`ic(left: 2, right: 1)` puts
+// `vcc1`/`vcc2` both on Left) — `cluster_cap_positions` must not place both
+// clusters' cap rows at the identical grid position, and the shared GND
+// complementary tap (`cluster_tap_U1_GND`) must not be emitted twice under
+// the same name at the same position across the two sibling suggestions
+// (rework round 2 MAJOR).
+part MultiRailIc {
+    pins {
+        vcc1: power @1
+        vcc2: power @2
+        gnd: ground @3
+    }
+    symbol: ic(left: 2, right: 1)
+}
+
+part Capacitor {
+    pins {
+        p1: passive @1
+        p2: passive @2
+    }
+    symbol: capacitor
+}
+
+module M {
+    nets {
+        VCC_3V3: power  { symbol: power_flag }
+        DVDD_CORE: power { symbol: power_flag }
+        GND: ground     { symbol: gnd_flag }
+    }
+    instances {
+        U1: MultiRailIc place: (60, 60)
+        C1: Capacitor(value: 100n) place: (48, 54)
+        V_C1: net VCC_3V3 place: (44, 54)
+        G_C1: net GND place: (44, 58)
+
+        C2: Capacitor(value: 100n) place: (48, 66)
+        DV_C2: net DVDD_CORE place: (44, 66)
+        G_C2: net GND place: (44, 70)
+
+        G_MCU: net GND place: (68, 60)
+    }
+    connections {
+        V_C1.pin -> C1.p1
+        C1.p1 -> U1.vcc1
+        C1.p2 -> G_C1.pin
+
+        DV_C2.pin -> C2.p1
+        C2.p1 -> U1.vcc2
+        C2.p2 -> G_C2.pin
+
+        G_MCU.pin -> U1.gnd
+    }
+}

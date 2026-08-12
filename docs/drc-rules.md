@@ -11,18 +11,33 @@ DRC analyzes the netlist produced by the parser and checks for electrical violat
 - **Error rules (E-codes)** block the circuit from being considered valid. They must be resolved before rendering or export.
 - **Warning rules (W-codes)** flag potential issues that may be intentional. They do not block rendering but should be reviewed.
 
+The tables below are the manually-synced Markdown view of the single
+source of truth, `crates/aelm-drc/src/codes/mod.rs`'s `ALL_CODES` table
+(t112). If a code's severity/description ever looks wrong here,
+`ALL_CODES` is correct and this file has drifted — fix the file, not the
+code. Rows are
+grouped by the rule *category* they belong to (matching the `E-codes`/
+`W-codes` naming convention used historically), not by the literal
+`Severity` value stamped on the diagnostic — `DRC-E001` is the one
+deliberate exception (see its own row and the note below).
+
 ## Error Rules (E-codes)
 
 Error rules indicate definite problems that must be fixed.
 
 | Code | Severity | Description | Trigger |
 |------|----------|-------------|---------|
-| DRC-E001 | Warning | Unconnected pin | Pin not connected and not suppressed with `nc:` |
+| DRC-E001 | **Warning** (see note) | Unconnected pin | Pin not connected and not suppressed with `nc:` |
 | DRC-E002 | Error | Supply pin not connected to any supply net | Supply pin (power or ground type) not connected to any power or ground net |
 | DRC-E004 | Error | Output-to-output conflict | Two output pins connected to the same net |
 | DRC-E005 | Error | Undriven input | Input pin not driven by any output |
 | DRC-E006 | Error | Open collector without pull-up | Open collector pin has no pull-up resistor |
 | DRC-E007 | Error | Duplicate instance name | Same instance name used twice in a module |
+| DRC-E008 | Error | Dangling pin reference | A `connections{}` endpoint names a pin that does not exist on the resolved part |
+| DRC-E009 | Error | Unresolved instance type | Instance `type_name` does not resolve to any known part or module — message: `Unresolved part reference: instance 'U1' has unknown type_name 'OpAmpXYZ'` |
+| DRC-E010 | Error | Scope-aware net-name collision | Two `NetDef` declarations in the *same* container resolve to the same scope-canonical net key (`NetScope`-aware, t113) — NOT a flat project-wide name check, so same-name nets in unrelated `Local`/`Hierarchical` scopes and intentional cross-container `Global` re-declaration are never flagged |
+
+> **Note (DRC-E001)**: despite the `E` prefix (and living in this "Error Rules" table for historical/naming-convention reasons), `DRC-E001` has been emitted at `Severity::Warning` since issue #186 — unconnected pins are common in work-in-progress schematics and should not block rendering/export. This is the only code in this document where the table section and the actual severity value diverge; every other row's `Severity` column is exactly what the diagnostic carries.
 
 ## Warning Rules (W-codes)
 
@@ -32,10 +47,84 @@ Warning rules flag conditions that may be intentional but deserve review.
 |------|----------|-------------|---------|
 | DRC-W001 | Warning | Floating bidirectional pin | Bidirectional pin connected but not driven |
 | DRC-W002 | Warning | Supply net has no supply source | Supply net (power or ground typed) declared but no supply-type pin connected |
-| DRC-W003 | Warning | Open collector advisory | Open collector without explicit pull-up configuration |
+| DRC-W003 | *(reserved, not emitted)* | Open collector advisory | Documented as a planned warning-severity variant of DRC-E006, but no code path constructs it — only the Error-severity DRC-E006 fires today |
 | DRC-W004 | Warning | NoConnect pin has connections | Pin marked `no_connect` but has wires |
 | DRC-W005 | Warning | Case-similar labels | Labels differ only in case (e.g., `vcc` vs `VCC`) |
 | DRC-W006 | Warning | Missing parameter value | Required parameter has no value and no default |
+| DRC-W007 | Warning | Wire crosses a foreign pin stub | A wire crosses a pin stub it does not itself originate from — only detected with `aelm check --include-geometry` (see below) |
+
+> **Note (DRC-E003, retired)**: an earlier ground-pin-specific variant of the supply check was folded into DRC-E002 when power/ground were unified under the single "supply pin" model (see "Supply Pin Model" below). No rule emits `DRC-E003`; the code is tracked as retired in `crates/aelm-drc/src/codes/mod.rs` rather than silently reused for something else.
+
+> **Note (E_CN_004, retired)**: predates the current dot-path connector mate model; superseded by `E_CN_006` (see `wiki/Specification/BD-Connector.md:376`). No rule emits `E_CN_004`; tracked as retired in `crates/aelm-drc/src/codes/mod.rs` for the same reason as `DRC-E003` above.
+
+> **Note (W_CN_103, unimplemented)**: spec-defined (`wiki/Specification/BD-Connector.md:362,385`, "connector overlap auto-adjusted") but no rule in `crates/` implements it yet. Tracked as a reserved, non-live entry in `crates/aelm-drc/src/codes/mod.rs` so a future implementer finds the reserved code instead of picking a new one.
+
+## Block-Diagram, Connector, and Net-Tap Codes
+
+These codes use a `<prefix>_<category>_<number>` naming scheme instead of the historical `DRC-<E|W><NNN>` scheme, but are part of the same DRC diagnostic stream (`DiagnosticSource::Drc`) and the same central catalogue. Block-diagram codes are gated by `check_block_diagram`, connector codes by `check_connectors`; net-tap codes always run.
+
+| Code | Severity | Description | Owner |
+|------|----------|-------------|-------|
+| W_NET_TAP_ORPHAN | Warning | `<id>: net N` tap with no incoming connection | `aelm-drc` |
+| W_NET_UNUSED | Warning | `nets { N: ... }` declared but never referenced | `aelm-drc` |
+| E_BD_005 | Error | Display-nesting child referenced in `connections{}`/`bundles{}` | `aelm-drc` |
+| W_BD_104 | Warning | Block port not connected | `aelm-drc` |
+| W_BD_105 | Warning | v3 nested child omits `place:` (defaults to (1,1) grid) | `aelm-render` (layout stage, not `aelm-drc`) |
+| E_BD_300 | Error | Cross-scope connection without connector | `aelm-drc` |
+| W_BD_301 | Warning | Block without `pcb_scope` in a `pcb_bindings` project | `aelm-drc` |
+| W_BD_302 | Warning | Module-ref `pcb_scope` conflict | `aelm-drc` |
+| E_CN_002 | Error | Duplicate connector tag within module scope | `aelm-ir::propagation` |
+| E_CN_003 | Error | Connector already mated (1 connector = 1 mate) | `aelm-ir::propagation` |
+| ~~E_CN_004~~ | — | ~~Retired~~ → superseded by `E_CN_006` when dot-path mate resolution was introduced (`wiki/Specification/BD-Connector.md:376`; not emitted by any rule) | — |
+| E_CN_006 | Error | Dot-path resolution failed (instance/connector not found) | `aelm-ir::propagation` |
+| E_CN_007 | Info | Dangling expose (never mated at this level; may be mated in parent) | `aelm-drc` |
+| E_CN_008 | Error | Pin assignment mismatch on mated connectors | `aelm-drc` |
+| E_CN_009 | Error | Duplicate pin number within a connector | `aelm-drc` |
+| E_CN_010 | Error | Mate references a connector-bearing child the module does not instantiate | `aelm-drc` |
+| W_CN_101 | Warning | Signal name mismatch on mates | `aelm-ir::propagation` |
+| W_CN_102 | Warning | Signal direction conflict on mates | `aelm-ir::propagation` |
+| W_CN_103 | Unimplemented | Connector position overlap on the same edge, auto-adjusted (spec'd in `wiki/Specification/BD-Connector.md:362,385` but not emitted by any rule in `crates/`; reserved code) | `layout` (not implemented) |
+| W_CN_104 | Warning | Orphaned connector (no expose, no mate) | `aelm-drc` |
+| W_CN_105 | Warning | Signal missing `pin:` assignment | `aelm-drc` |
+| W_CN_200 | Warning | Same-scope mate (connector redundant) | `aelm-drc` |
+
+### Codes owned by `aelm-parser` and `aelm-render` (not `aelm-drc`)
+
+These codes are emitted before or alongside the DRC pass proper — during
+AST-to-IR conversion (`aelm-parser`) or post-layout block sizing
+(`aelm-render`) — but are catalogued in `codes/mod.rs` for completeness since
+they share the same `<prefix>_<category>_<number>` diagnostic-code
+namespace as the block-diagram/connector codes above.
+
+| Code | Severity | Description | Owner |
+|------|----------|-------------|-------|
+| E_BD_001 | Error | `flow_node` instance referenced inside a `connections{}` block | `aelm-parser` |
+| E_BD_002 | Error | Electrical `instance.pin` endpoint referenced inside a `flow{}` block | `aelm-parser` |
+| E_BD_003 | Error | `block(...)` primitive missing `shape:` or naming an unknown shape | `aelm-parser` |
+| E_BD_004 | Error | `flow_node(...)` primitive missing `shape:` or naming an unknown shape | `aelm-parser` |
+| E_BD_006 | Error | `rot:`/`mirror:` used on an orientation-fixed `block`/`flow_node` primitive | `aelm-parser` |
+| E_BD_100 | Error | Block nesting depth exceeds the maximum supported depth | `aelm-render` |
+| W_BD_103 | Warning | Nested child placed at a negative offset; parent block expanded | `aelm-render` |
+| E_CN_001 | Error | `connector(...)` instance missing `tag:` or with an empty `signals {}` block | `aelm-parser` |
+| E_CN_005 | Error | `connector(...)` `expose { edge: }` value outside `left`/`right`/`top`/`bottom` | `aelm-parser` |
+
+### DRC-W007: opt-in geometry check
+
+Unlike every other rule in this document, `DRC-W007` cannot be evaluated at
+the IR level — it needs the fully resolved layout and routing geometry (pin
+tip coordinates, wire segment paths), which only exists after layout and
+routing have run. Because building that artifact is strictly more expensive
+than plain IR-level DRC, it does **not** run in the default `aelm check` (or
+the `check_drc_project` / `validate` MCP tools, which wrap it):
+
+```
+aelm check --include-geometry circuit.aelm
+```
+
+Internally this merges `aelm analyze geometry`'s `pin-wire-crossing` L2
+checker findings into the DRC diagnostic output as `DRC-W007`. It cannot be
+toggled through the `drc {}` `.aproj` block — `--include-geometry` is the
+only switch.
 
 ## DRC Suppression
 
