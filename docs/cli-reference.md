@@ -20,17 +20,24 @@ The `aelm` CLI is Aelm's **native command-line tool**. It enables circuit valida
 ## §2 Build
 
 ```bash
-# Development build
+# Development build (fast iteration; unoptimized, slower at runtime)
 cargo build -p aelm-cli
 
-# Release build
+# Release build (always use this for real use / MCP integration / perf checks)
 cargo build -p aelm-cli --release
 
-# Install
+# Install (release-equivalent)
 cargo install --path crates/aelm-cli
 ```
 
 The resulting binary name is `aelm`.
+
+> **Performance note**: the development build runs substantially slower than
+> the release build at runtime (~10x slower `aelm layout` on a complex
+> circuit, measured in aelm's t186 investigation). `aelm-mcp` must be pointed
+> at a release build (`cargo build -p aelm-cli --release` or `cargo install
+> --path crates/aelm-cli` in the `aelm` repo) via `--aelm-path` or `PATH`,
+> never a plain dev-profile build.
 
 ---
 
