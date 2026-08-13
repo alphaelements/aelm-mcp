@@ -268,6 +268,12 @@ mod tests {
     }
 
     #[test]
+    fn test_edge_dir_unknown_direction_yields_zero_vector() {
+        assert_eq!(edge_dir("Unknown"), (0.0, 0.0));
+        assert_eq!(edge_dir(""), (0.0, 0.0));
+    }
+
+    #[test]
     fn test_cap_position_single_cap_sits_at_base_point() {
         let p = cap_position((52.0, 60.0), (0.0, 1.0), 3.0, 0, 1);
         assert_eq!(p, (52, 60));

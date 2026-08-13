@@ -248,6 +248,11 @@ mod tests {
         assert!(electrical_types_compatible(None, "Power"));
     }
 
+    #[test]
+    fn test_electrical_types_compatible_mismatched_types_rejected() {
+        assert!(!electrical_types_compatible(Some("Ground"), "Power"));
+    }
+
     // ── build_separation_inputs: branch (f) net-tap-synthetic-pin exclusion ──
     //
     // Regression test for the round-4 spec's named highest-risk regression

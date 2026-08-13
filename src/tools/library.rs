@@ -238,4 +238,11 @@ mod catalog_tests {
         let result = instantiate_module("DEC-1", "IovddDecoupling", 0.0, 0.0, None);
         assert_eq!(result.is_error, Some(true));
     }
+
+    #[test]
+    fn test_is_identifier_rejects_invalid_names() {
+        assert!(!is_identifier(""));
+        assert!(!is_identifier("1abc"));
+        assert!(!is_identifier("has-dash"));
+    }
 }
