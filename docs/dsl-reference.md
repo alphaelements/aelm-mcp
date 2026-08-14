@@ -423,6 +423,79 @@ Use pin aliasing for:
 - **Generic passives** when the circuit context gives them a role
 - **Multi-unit ICs** where unit names aren't descriptive enough
 
+### meta Block (Module Metadata + Published Parameters)
+
+Declares publish-facing metadata and which of the module's own `params {}`
+entries a caller may override via `overrides { ... }` on an instance.
+
+```aelm
+module PowerSupply {
+    meta {
+        description: "Adjustable power supply"
+        author: "AlphaElements"
+        license: "MIT"
+        version: "1.0.0"
+        params { cap_value, output_voltage }   // names only — no values here
+    }
+    params {
+        cap_value: Farad = 100n        // default value lives here
+        output_voltage: Float = 3.3
+        internal_gain: Float = 2.0     // not published — cannot be overridden
+    }
+    instances {
+        C1: Capacitor(capacitance: cap_value)   // plain identifier reference, no $ prefix
+    }
+}
+```
+
+- `description` / `author` / `license` / `version` are plain strings.
+- `params { name, name, ... }` inside `meta {}` is a **declaration only** —
+  it lists which names are override-able. The actual default value always
+  lives in the module's own top-level `params {}` block (unchanged syntax).
+- A name listed in `meta { params { ... } }` that has no matching
+  `params { name: ... }` entry is `E_META_001` at build time.
+- `meta {}` is optional. `aelm lib validate --strict` requires it on every
+  module in a published `.alib` (finding code `L009`).
+
+### Instance `overrides { ... }` (Caller-Side Parameter Override)
+
+Overrides one or more of a module's *published* parameters from the calling
+instance, without touching the module's own source.
+
+```aelm
+instances {
+    PS1: PowerSupply place: (0, 0) overrides {
+        cap_value: 220n
+    }
+}
+```
+
+- `overrides { ... }` is a peer of the usual instance hints (`place:`,
+  `rot:`, `lock:`) — same authoring position, right before an optional
+  per-unit override block.
+- Only keys published via the target module's `meta { params { ... } }` are
+  accepted; any other key is `E_PARAM_001`.
+- Override values reuse the same expression grammar as `instances { ... (key:
+  value) }` — parameter references are resolved against the *calling*
+  module's own `params {}`, same as any other instance parameter value.
+- If an override value is a part/module type name and it resolves to a
+  different pin-name set than the parameter's default, a `W_PARAM_001`
+  warning is raised (not an error — intentional pin-incompatible swaps are
+  still allowed).
+- Parameter references (bare identifiers) only resolve inside
+  `instances {}` parameter values, `overrides {}` values, `calcs {}`
+  formulas, and `params {}` default expressions. Everywhere else — net
+  names, pin names, port names, `meta {}` field values — an identifier is
+  always a literal, never a parameter reference.
+
+**Current limitation**: `overrides {}` is parsed, validated, and stored on
+the instance, but does not yet reach rendering/layout/DRC output — a module
+type instantiated with different `overrides {}` values currently produces
+identical schematic output. Per-instance override reevaluation (drill-down
+rendering that actually reflects the overridden value) is tracked as a
+follow-up task. Only the parse/validate contract above (grammar,
+`E_PARAM_001`, `E_META_001`, `W_PARAM_001`) is currently guaranteed.
+
 ### connections Block
 
 Define connections between pins.
