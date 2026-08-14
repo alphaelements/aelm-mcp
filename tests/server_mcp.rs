@@ -138,6 +138,7 @@ async fn test_mcp_tools_list() {
         "search_libraries",
         "get_library_info",
         "fetch_libraries",
+        "fork_module",
         "search_modules",
         "get_module",
         "instantiate_module",

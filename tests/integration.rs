@@ -2282,6 +2282,25 @@ async fn test_validate_library_invalid_path() {
 }
 
 #[tokio::test]
+async fn test_fork_module_surfaces_cli_name_guard_without_writing() {
+    let result = tools::library::fork_module(
+        &cli(),
+        "unused",
+        "/nonexistent/project.aproj",
+        "@aelm/not-local",
+        "local/fork",
+        None,
+    )
+    .await;
+    assert_eq!(result.is_error, Some(true));
+    let text = result_text(&result);
+    assert!(
+        text.contains("public catalog scope"),
+        "fork_module should expose the CLI's local-name safety diagnostic: {text}"
+    );
+}
+
+#[tokio::test]
 async fn test_compile_svg_to_symbol_invalid_svg() {
     let r = tools::library::compile_svg_to_symbol(&cli(), "<not-svg>").await;
     assert!(

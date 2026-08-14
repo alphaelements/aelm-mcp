@@ -38,7 +38,7 @@ The `aelm` MCP server is registered — call its tools directly.
 | Generate | `scaffold_circuit` |
 | Project analysis | `analyze_project`, `extract_netlist`, `extract_bom`, `analyze_connectivity`, `extract_subcircuit` |
 | Geometry | `analyze_geometry` |
-| Library | `validate_library`, `compile_svg_to_symbol` |
+| Library | `validate_library`, `compile_svg_to_symbol`, `fork_module` |
 | Advanced | `diff_circuits`, `render_batch`, `suggest_placement`, `suggest_circuit_pattern`, `find_similar_circuits` |
 | Docs & examples | `get_dsl_reference`, `list_examples`, `get_example` |
 

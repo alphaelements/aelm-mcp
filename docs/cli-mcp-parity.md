@@ -79,6 +79,7 @@ which is what must be compared against the CLI's exit-code-derived
 | `lib search` (with `--kind part`) | `search_libraries` | Local catalog only; read-only |
 | `lib info` (with `--kind part`) | `get_library_info` | Local catalog only; includes immutable locators |
 | `lib fetch` | `fetch_libraries` | Explicit side effect: may write lock/cache and use the network |
+| `lib fork` | `fork_module` | Explicit side effect: creates a local library and atomically updates `.aproj`; no network access (requires a fetched immutable checkout) |
 | `lib search` (with `--kind module`) | `search_modules` | Local catalog only; read-only |
 | `lib info` (with `--kind module`) | `get_module` | Local catalog only; includes definition and dependency metadata |
 

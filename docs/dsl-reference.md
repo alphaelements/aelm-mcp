@@ -457,6 +457,25 @@ module PowerSupply {
 - `meta {}` is optional. `aelm lib validate --strict` requires it on every
   module in a published `.alib` (finding code `L009`).
 
+When `aelm lib fork` / MCP `fork_module` copies a published module into an
+editable local library, it adds immutable origin metadata:
+
+```aelm
+meta {
+    forked_from {
+        id: "@aelm/modules/rp2350-reference"
+        version: "1.0.0"
+        commit: "fe55f7833a4914462cb3defbd7bcb645c2e82e48"
+        forked_at: "2026-08-14"
+    }
+}
+```
+
+All four fields are required (`E_META_002` if one is missing). Treat
+`forked_from` as provenance: edit the fork's circuit contents and normal
+metadata, but keep the origin values intact so `aelm lib fork-diff` can locate
+the upstream module.
+
 ### Instance `overrides { ... }` (Caller-Side Parameter Override)
 
 Overrides one or more of a module's *published* parameters from the calling

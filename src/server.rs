@@ -361,6 +361,21 @@ pub struct FetchLibrariesArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ForkModuleArgs {
+    /// Stable external module ID or project alias recorded in `aelm.lock`.
+    pub module: String,
+    /// Project `.aproj` file. The tool adds the fork as a local path library.
+    pub project: String,
+    /// New PascalCase local module type and library alias.
+    pub name: String,
+    /// New, empty output directory, resolved relative to the project.
+    pub output_dir: String,
+    /// Optional CLI Git-cache root override.
+    #[serde(default)]
+    pub cache_dir: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct InstantiateModuleArgs {
     /// New local instance identifier, for example `DEC1`.
     pub instance: String,
@@ -756,6 +771,21 @@ impl AelmMcpServer {
             a.cache_dir.as_deref(),
             a.offline,
             a.locked,
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Fork an immutable external module into an editable project-local library. Writes the output directory and updates the project .aproj; refuses collisions and non-empty outputs."
+    )]
+    async fn fork_module(&self, Parameters(a): Parameters<ForkModuleArgs>) -> CallToolResult {
+        tools::library::fork_module(
+            &self.cli,
+            &a.module,
+            &a.project,
+            &a.name,
+            &a.output_dir,
+            a.cache_dir.as_deref(),
         )
         .await
     }

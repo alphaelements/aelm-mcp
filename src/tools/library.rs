@@ -138,6 +138,37 @@ pub async fn fetch_libraries(
     run_json_args(cli, args).await
 }
 
+/// Fork an immutable external module into an editable local path library.
+///
+/// This is an explicit filesystem mutation: the CLI performs checksum and
+/// collision validation, stages the dependency closure, then atomically
+/// updates the project file.
+pub async fn fork_module(
+    cli: &AelmCli,
+    module: &str,
+    project: &str,
+    name: &str,
+    output_dir: &str,
+    cache_dir: Option<&str>,
+) -> CallToolResult {
+    let mut args = vec![
+        "lib".to_string(),
+        "fork".to_string(),
+        module.to_string(),
+        "--project".to_string(),
+        project.to_string(),
+        "--name".to_string(),
+        name.to_string(),
+        "--output-dir".to_string(),
+        output_dir.to_string(),
+    ];
+    if let Some(cache_dir) = cache_dir {
+        args.extend(["--cache-dir".to_string(), cache_dir.to_string()]);
+    }
+    args.push("--json".to_string());
+    run_json_args(cli, args).await
+}
+
 /// Produce a placement-ready instance line without fetching or modifying a file.
 pub fn instantiate_module(
     instance: &str,
