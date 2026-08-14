@@ -125,6 +125,10 @@ the row does not itself close the gap.
 | `apply-note-delete` | No MCP tool | The 5 `apply-note-*` commands (#189 follow-up) have zero MCP coverage — an MCP-only agent cannot manipulate notes at all beyond what `apply_create_group`/etc. touch incidentally |
 | `lib compile` (`--to-json`, `.alib`⇄JSON conversion) | `compile_svg_to_symbol` only covers SVG → `.alib symbol {}`; the reverse and `.alib`⇄JSON directions are not exposed | Library-authoring round-trips need the CLI directly |
 | `lib update` | No MCP update tool; agents can use explicit `fetch_libraries` for initial/locked resolution only | Version-changing selection remains a deliberate CLI operation |
+| `lib vendor` | No MCP tool writes a project-bundled `.aelm-vendor/` snapshot | Shipping an offline-reproducible project remains an explicit CLI/release workflow |
+| `lib vendor-status` | No MCP tool audits `.aelm-vendor/` freshness or tampering against `aelm.lock` | An MCP-only agent cannot run the vendor pre-ship integrity check directly |
+| `lib vendor-update` | No MCP tool combines dependency update with rebuilding `.aelm-vendor/` | Version selection plus replacement of the project-bundled snapshot remains a deliberate CLI operation |
+| `lib fork-diff` | `fork_module` creates a local fork, but no MCP tool compares that fork with its immutable recorded origin | Reviewing fork drift requires the read-only CLI command |
 | `lib list` | No MCP lock-list tool; search/info expose catalog discovery and a project lock marker | Low impact: agents can inspect a known ID without mutating state |
 | `fmt --check` | `format` MCP tool always returns the reformatted text; there is no MCP way to ask "is this already formatted?" without diffing the result client-side | Minor — the information is derivable, but not as a single call |
 | `symbols render --params`, `symbols info --params` | `render_symbol`/`get_symbol_info` MCP tools take only `name` (see `NameArgs`, `aelm-mcp/src/server.rs`) | Parametric symbols (e.g. `op_amp` with `left`/`right` pin counts) cannot be rendered/inspected with non-default params via MCP |
