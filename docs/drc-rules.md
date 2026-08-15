@@ -103,6 +103,7 @@ namespace as the block-diagram/connector codes above.
 | E_BD_003 | Error | `block(...)` primitive missing `shape:` or naming an unknown shape | `aelm-parser` |
 | E_BD_004 | Error | `flow_node(...)` primitive missing `shape:` or naming an unknown shape | `aelm-parser` |
 | E_BD_006 | Error | `rot:`/`mirror:` used on an orientation-fixed `block`/`flow_node` primitive | `aelm-parser` |
+| E_BD_107 | Error | `unfold:` set on a part instance instead of a module-reference instance | `aelm-parser` |
 | E_BD_100 | Error | Block nesting depth exceeds the maximum supported depth | `aelm-render` |
 | W_BD_103 | Warning | Nested child placed at a negative offset; parent block expanded | `aelm-render` |
 | E_CN_001 | Error | `connector(...)` instance missing `tag:` or with an empty `signals {}` block | `aelm-parser` |
