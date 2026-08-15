@@ -105,6 +105,7 @@ namespace as the block-diagram/connector codes above.
 | E_BD_006 | Error | `rot:`/`mirror:` used on an orientation-fixed `block`/`flow_node` primitive | `aelm-parser` |
 | E_BD_107 | Error | `unfold:` set on a part instance instead of a module-reference instance | `aelm-parser` |
 | E_BD_108 | Error | Same-file circular `unfold:` expansion (module X unfolds into Y unfolds into X) | `aelm-parser` |
+| E_BD_109 | Error | `unfold:` targets a module resolved only through a `use` import (cross-file unfold is not supported; the instance stays collapsed) | `aelm-parser` |
 | E_BD_100 | Error | Block nesting depth exceeds the maximum supported depth | `aelm-render` |
 | W_BD_103 | Warning | Nested child placed at a negative offset; parent block expanded | `aelm-render` |
 | W_BD_106 | Warning | Top-level `block()`/`unfold:`-expanded instance bbox overlaps a sibling (compares each block's full drawn/hit-tested `block_size` box as-is; no port-stub margin is added or subtracted) | `aelm-render` |

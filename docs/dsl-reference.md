@@ -803,6 +803,36 @@ U3: LM358 expand: false     // Explicit package form (same as default)
 | `true` | Split into per-unit symbols |
 | `false` | Render one package-level symbol (same as None) |
 
+### unfold: — Inline module expansion (t205)
+
+Renders a module-reference instance's internal circuit inline, in place, instead of a collapsed drill-down block. A bare marker (no value, no `true`/`false`) — presence means "unfold", absence means "collapsed".
+
+```aelm
+module Sub {
+    instances {
+        R1: Resistor
+    }
+}
+
+module Top {
+    instances {
+        U1: Sub place: (10, 5)          // Collapsed: a single drill-down box labeled "Sub"
+        U2: Sub place: (30, 5) unfold:  // Inline-expanded: R1 renders directly inside U2's box
+    }
+}
+```
+
+| Aspect | Behaviour |
+|--------|-----------|
+| Syntax | Bare `unfold:` token — no value, no `unfold: true` form |
+| Applicability | **Same-file modules only.** `type_name` must resolve to a `module { ... }` declared in the same `.aelm` file. Part instances and cross-file (`use`-imported) module references cannot carry `unfold:` |
+| On a part instance | `E_BD_107` (error) — a part has no internal circuit to expand. Fires for both same-file and `use`-imported parts |
+| Circular same-file reference (A unfolds B, B unfolds A) | `E_BD_108` (error); the offending instance falls back to a collapsed drill-down block instead of recursing forever |
+| On a cross-file (`use`-imported) module reference | `E_BD_109` (error) — cross-file unfold expansion is not supported; the instance stays collapsed |
+| Canvas gestures | Right-click "Unfold" (adds `unfold:`) on an eligible collapsed module instance; right-click "Fold" or double-click (removes `unfold:`) on an already-expanded one |
+
+**How this differs from `expand:`**: `expand:` toggles a *multi-unit part's* rendering between one package symbol and per-unit symbols — the part itself never has an internal circuit to draw. `unfold:` inline-expands a *module's* internal instances/connections in place, replacing the module's collapsed drill-down box with its actual contents rendered at the parent's coordinate scope. The two apply to disjoint instance kinds (part vs. module) and cannot both appear on the same instance.
+
 ### nc: — No-Connect annotation (#186)
 
 Marks pins as intentionally unconnected; suppresses DRC-E001 (unconnected pin) and DRC-W001 (floating bidirectional) for the marked pins.
