@@ -1099,8 +1099,6 @@ attribute, available on both `instances {}` entries and `block(...)` entries:
 module MainBoard {
     instances {
         MCU: SomeMcu pcb: "main_board" place: (4, 4)
-    }
-    block_instances {
         PWR: block(shape: rect, label: "Power") pcb: "power_board" place: (30, 4)
     }
 }
@@ -1111,9 +1109,24 @@ module MainBoard {
 1. Instance-site `pcb:` specified directly on the instance/block
 2. The block's own `pcb_scope` (for nested blocks referencing themselves)
 3. The nearest ancestor block's `pcb_scope`, walking up the nesting path toward the root
-4. `ModuleDef.pcb_scope` — a module-wide default. There is currently no `.aelm`
-   syntax to set this directly on a `module { }` declaration; it exists as an
-   IR-level fallback field (settable programmatically, e.g. by future tooling)
+4. `ModuleDef.pcb_scope` — a module-wide default, settable directly on a
+   `module { }` declaration with a single `pcb: "<name>"` line placed at the
+   module's top level (same position as `stereotype:`), applied to every
+   instance/block in the module that does not resolve its own `pcb_scope`
+   through steps 1-3:
+
+   ```aelm
+   module MainBoard {
+       pcb: "main_board"
+       instances {
+           MCU: SomeMcu place: (4, 4)
+           PWR: block(shape: rect, label: "Power") pcb: "power_board" place: (30, 4)
+       }
+   }
+   ```
+
+   Here `MCU` inherits the module default `"main_board"`, while `PWR` keeps
+   its own `pcb: "power_board"` (step 2 beats step 4).
 
 A block with `module_ref` (a type reference into another module) does **not**
 inherit `pcb_scope` from the referencing site — the referenced module's own
