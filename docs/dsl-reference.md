@@ -822,14 +822,27 @@ module Top {
 }
 ```
 
+Cross-file targets work the same way, resolved through a top-level `use "sibling.aelm"` import (`use`-imported modules only — never a part, and only from a `.aelm` file, never `.alib`):
+
+```aelm
+use "board.aelm"   // declares `module PowerRail { ... }`
+
+module Top {
+    instances {
+        U1: PowerRail place: (10, 5) unfold:  // Expands PowerRail's internal circuit inline
+    }
+}
+```
+
 | Aspect | Behaviour |
 |--------|-----------|
 | Syntax | Bare `unfold:` token — no value, no `unfold: true` form |
-| Applicability | **Same-file modules only.** `type_name` must resolve to a `module { ... }` declared in the same `.aelm` file. Part instances and cross-file (`use`-imported) module references cannot carry `unfold:` |
+| Applicability | **Any module, same-file or cross-file.** `type_name` must resolve to a `module { ... }` — either declared in the same `.aelm` file, or reachable through a `use` import (only `.aelm` files carry `module {}` definitions; `.alib` files carry parts/symbols only). Part instances (same-file or cross-file) cannot carry `unfold:` |
 | On a part instance | `E_BD_107` (error) — a part has no internal circuit to expand. Fires for both same-file and `use`-imported parts |
-| Circular same-file reference (A unfolds B, B unfolds A) | `E_BD_108` (error); the offending instance falls back to a collapsed drill-down block instead of recursing forever |
-| On a cross-file (`use`-imported) module reference | `E_BD_109` (error) — cross-file unfold expansion is not supported; the instance stays collapsed |
+| Circular reference (A unfolds B, B unfolds A) | `E_BD_108` (error); detected both within one file and across files. The offending instance falls back to a collapsed drill-down block instead of recursing forever |
+| On a `type_name` that resolves nowhere at all (typo, never imported) | Not `unfold:`-specific — reported by the ordinary unresolved-type-reference diagnostic, the same as any other unknown `type_name` |
 | Canvas gestures | Right-click "Unfold" (adds `unfold:`) on an eligible collapsed module instance; right-click "Fold" or double-click (removes `unfold:`) on an already-expanded one |
+| Cache invalidation (VS Code) | Editing a cross-file `unfold:` target's own `.aelm` file (in another tab, another window, or externally) invalidates the consumer's canvas and re-renders it |
 
 **How this differs from `expand:`**: `expand:` toggles a *multi-unit part's* rendering between one package symbol and per-unit symbols — the part itself never has an internal circuit to draw. `unfold:` inline-expands a *module's* internal instances/connections in place, replacing the module's collapsed drill-down box with its actual contents rendered at the parent's coordinate scope. The two apply to disjoint instance kinds (part vs. module) and cannot both appear on the same instance.
 
