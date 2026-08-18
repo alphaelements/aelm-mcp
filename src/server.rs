@@ -740,6 +740,13 @@ impl AelmMcpServer {
     }
 
     #[tool(
+        description = "Suggest pin placement candidates for SVG artwork without <aelm:pin> elements. Returns a JSON report listing vertices and edge midpoints with recommended pin directions."
+    )]
+    async fn suggest_symbol_pins(&self, Parameters(a): Parameters<SvgArg>) -> CallToolResult {
+        tools::library::suggest_symbol_pins(&self.cli, &a.svg).await
+    }
+
+    #[tool(
         description = "Search a local public part catalog by stable ID. Read-only: no network access and no file writes."
     )]
     async fn search_libraries(

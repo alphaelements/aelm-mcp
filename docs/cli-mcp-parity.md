@@ -82,6 +82,7 @@ which is what must be compared against the CLI's exit-code-derived
 | `lib fork` | `fork_module` | Explicit side effect: creates a local library and atomically updates `.aproj`; no network access (requires a fetched immutable checkout) |
 | `lib search` (with `--kind module`) | `search_modules` | Local catalog only; read-only |
 | `lib info` (with `--kind module`) | `get_module` | Local catalog only; includes definition and dependency metadata |
+| `lib suggest-pins` | `suggest_symbol_pins` | SVG pin candidate suggestion; returns vertices and edge midpoints with recommended directions |
 
 ## §2 MCP-only capabilities (no CLI equivalent — intentional, not a gap)
 

@@ -308,6 +308,10 @@ part PartName {
 }
 ```
 
+### Symbols Are Shared Across Parts
+
+The `symbol:` field is a reference into a shared symbol catalog (`SymbolRef { template_name, params }`), not a private drawing owned by one part. Many parts point at the same `(template, params)` pair — for example, `LM358` and `Timer555` in `stdlib/parts/ic.alib` both declare `symbol: ic(left: 4, right: 4)`, sharing one rectangular-body template distinguished only by pin lists and `metadata`. Before creating a new custom symbol, check whether an existing template + params combination already fits your pin count and package shape (use `list_symbols()`).
+
 ### units Block (Multi-Unit Parts)
 
 Splits a single physical package into multiple symbols (units). Used for parts such as the LM358 dual op-amp.
@@ -1027,6 +1031,17 @@ part CustomResistor {
 **Validation codes**: `E_SYM_002` duplicate position, `E_SYM_003` off-grid stub tip, `E_SYM_004` duplicate pin name, `E_SYM_005` empty draw block, `E_SYM_006` empty pins block, `E_SYM_007` built-in name collision, `E_SYM_008` duplicate symbol name; `W_SYM_001` pin outside bbox, `W_SYM_002` only one draw command.
 
 See the public wiki page [Custom Symbol Authoring](https://github.com/alphaelements/aelm/wiki/en-Symbol-Authoring) for the full reference.
+
+### SVG-to-Symbol Workflow Tools
+
+Two MCP tools assist with converting external SVG artwork into custom `symbol {}` blocks:
+
+| Tool | Purpose | CLI equivalent |
+|---|---|---|
+| `suggest_symbol_pins` | Analyse an SVG without `<aelm:pin>` tags and return a JSON report of candidate pin positions (vertices, edge midpoints) with recommended directions. Use this first to decide where pins should go. | `aelm lib suggest-pins <src.svg> --json` |
+| `compile_svg_to_symbol` | Convert an SVG (with `<aelm:pin>` tags already placed) into an Aelm `symbol {}` block ready for inclusion in an `.alib` file. | `aelm lib compile --to-aelm <src.svg>` |
+
+**Typical workflow**: (1) call `suggest_symbol_pins` to see candidate points, (2) add `<aelm:pin>` elements to the SVG at the chosen positions, (3) call `compile_svg_to_symbol` to produce the final `symbol {}` block.
 
 ---
 
