@@ -196,6 +196,20 @@ async fn test_search_parts_default_limit() {
 }
 
 #[tokio::test]
+async fn test_search_parts_no_match_surfaces_symbol_reuse_hint() {
+    let r = tools::parts::search_parts(&cli(), "TK15A20D", None).await;
+    assert!(
+        is_success(&r),
+        "search_parts should succeed on zero matches"
+    );
+    let text = result_text(&r);
+    assert!(
+        text.contains("list_symbols"),
+        "MCP response must carry the CLI's zero-match hint through unchanged: {text}"
+    );
+}
+
+#[tokio::test]
 async fn test_get_part_info() {
     let r = tools::parts::get_part_info(&cli(), "Resistor", false).await;
     assert!(is_success(&r), "get_part_info should succeed");
