@@ -1028,7 +1028,62 @@ part CustomResistor {
 
 **Pin convention (same as built-ins)**: `direction` is outward (away from the body), `position` is where the pin meets the body, and `pin_length` extends the stub. The wire endpoint `position + direction × pin_length` must land on an integer grid (`E_SYM_003`).
 
-**Validation codes**: `E_SYM_002` duplicate position, `E_SYM_003` off-grid stub tip, `E_SYM_004` duplicate pin name, `E_SYM_005` empty draw block, `E_SYM_006` empty pins block, `E_SYM_007` built-in name collision, `E_SYM_008` duplicate symbol name; `W_SYM_001` pin outside bbox, `W_SYM_002` only one draw command.
+**Validation codes**: `E_SYM_002` duplicate position, `E_SYM_003` off-grid stub tip, `E_SYM_004` duplicate pin name, `E_SYM_005` empty draw block, `E_SYM_006` empty pins block, `E_SYM_007` built-in name collision, `E_SYM_008` duplicate symbol name, `E_SYM_009` unknown `kind` in `metadata {}` block, `E_SYM_010` unknown pin `role`; `W_SYM_001` pin outside bbox, `W_SYM_002` only one draw command.
+
+#### Custom Symbol Metadata (`metadata {}`, pin `{ role: }`)
+
+Custom symbols can carry optional structured metadata for template matching
+(`suggest_symbol_template`) and programmatic discovery:
+
+```
+symbol MyMosfet {
+    metadata {
+        kind: transistor_mosfet_n_unspecified
+        description: "Custom 4-pin N-ch MOSFET with Kelvin source"
+    }
+    pins {
+        G: left  { role: gate }
+        D: up    { role: drain }
+        S: down  { role: source }
+        KS: down { role: source }
+    }
+    draw { ... }
+}
+```
+
+- `metadata {}` is optional; omit it entirely for symbols without metadata.
+- `kind:` accepts any value from `SymbolKind` in snake_case (e.g. `resistor`,
+  `transistor_mosfet_n_enhancement`, `diode`). Unknown values raise `E_SYM_009`.
+- `description:` is a free-text string in double quotes.
+- `{ role: <role> }` after a pin direction is optional. Accepted roles match
+  `PinRole` in snake_case (e.g. `gate`, `drain`, `anode`, `passive_terminal`).
+  Unknown values raise `E_SYM_010`.
+
+### Symbol Template Metadata and Matching
+
+Every builtin symbol template carries structured metadata accessible via
+`get_symbol_info` (includes `metadata` object with `symbol_kind`, `pin_roles`,
+`pin_count`, `params_schema`, `description`).
+
+**`get_symbol_info`** now accepts an optional `params` argument for parametric
+templates (e.g. `ic`, `connector`):
+
+```json
+{ "name": "ic", "params": [{"name": "left", "value": 4}, {"name": "right", "value": 4}] }
+```
+
+**`suggest_symbol_template`** matches a pin configuration against all builtin
+templates and returns ranked candidates:
+
+```json
+{
+  "pins": ["G:gate", "D:drain", "S:source"],
+  "kind_hint": "transistor_mosfet"
+}
+```
+
+Returns candidates sorted by score (symbol_kind match +0.4, pin count +0.3,
+pin role match +0.2, kind_hint +0.1, parametric penalty −0.2).
 
 See the public wiki page [Custom Symbol Authoring](https://github.com/alphaelements/aelm/wiki/en-Symbol-Authoring) for the full reference.
 

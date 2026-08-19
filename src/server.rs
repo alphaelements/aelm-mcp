@@ -82,6 +82,32 @@ pub struct NameArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SymbolInfoArgs {
+    /// Symbol template name (e.g. `resistor`, `ic`).
+    pub name: String,
+    /// Optional parameters for parametric templates (e.g. `[{"name":"left","value":4}]`).
+    #[serde(default)]
+    pub params: Vec<ParamPair>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ParamPair {
+    /// Parameter name (e.g. `left`, `right`, `pins`).
+    pub name: String,
+    /// Parameter value (unsigned integer).
+    pub value: u32,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SuggestSymbolArgs {
+    /// Pin specs as `NAME:ROLE` (e.g. `["G:gate","D:drain","S:source"]`).
+    pub pins: Vec<String>,
+    /// Optional free-text hint matched against template name/kind.
+    #[serde(default)]
+    pub kind_hint: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct CategoryArgs {
     /// Optional category filter.
     #[serde(default)]
@@ -491,10 +517,22 @@ impl AelmMcpServer {
     }
 
     #[tool(
-        description = "Get detailed information about a symbol template (pins, bounds, draw commands)."
+        description = "Get detailed information about a symbol template (pins, bounds, metadata). Pass params for parametric templates like ic(left:4, right:4)."
     )]
-    async fn get_symbol_info(&self, Parameters(a): Parameters<NameArgs>) -> CallToolResult {
-        tools::symbols::get_symbol_info(&self.cli, &a.name).await
+    async fn get_symbol_info(&self, Parameters(a): Parameters<SymbolInfoArgs>) -> CallToolResult {
+        let params: Vec<(String, u32)> =
+            a.params.iter().map(|p| (p.name.clone(), p.value)).collect();
+        tools::symbols::get_symbol_info(&self.cli, &a.name, &params).await
+    }
+
+    #[tool(
+        description = "Suggest builtin symbol templates matching a pin configuration. Returns ranked candidates with scores."
+    )]
+    async fn suggest_symbol_template(
+        &self,
+        Parameters(a): Parameters<SuggestSymbolArgs>,
+    ) -> CallToolResult {
+        tools::symbols::suggest_symbol_template(&self.cli, &a.pins, a.kind_hint.as_deref()).await
     }
 
     #[tool(description = "List bundled example circuits.")]

@@ -240,8 +240,26 @@ async fn test_list_symbols_with_category() {
 
 #[tokio::test]
 async fn test_get_symbol_info() {
-    let r = tools::symbols::get_symbol_info(&cli(), "resistor").await;
+    let r = tools::symbols::get_symbol_info(&cli(), "resistor", &[]).await;
     assert!(is_success(&r), "get_symbol_info should succeed");
+}
+
+#[tokio::test]
+async fn test_get_symbol_info_with_params() {
+    let params = vec![("left".to_string(), 2u32), ("right".to_string(), 2u32)];
+    let r = tools::symbols::get_symbol_info(&cli(), "ic", &params).await;
+    assert!(is_success(&r), "get_symbol_info with params should succeed");
+}
+
+#[tokio::test]
+async fn test_suggest_symbol_template() {
+    let pins = vec![
+        "G:gate".to_string(),
+        "D:drain".to_string(),
+        "S:source".to_string(),
+    ];
+    let r = tools::symbols::suggest_symbol_template(&cli(), &pins, Some("transistor_mosfet")).await;
+    assert!(is_success(&r), "suggest_symbol_template should succeed");
 }
 
 // ── examples ───────────────────────────────────────────────────────────────

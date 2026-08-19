@@ -57,7 +57,8 @@ which is what must be compared against the CLI's exit-code-derived
 | `parts search` | `search_parts` | |
 | `parts info` (no `--from`) | `get_part_info` | See §3 for custom-`.alib`-path gap |
 | `symbols list` (no `--scan-project`) | `list_symbols` | See §3 |
-| `symbols info` (no `--from`/`--params`) | `get_symbol_info` | See §3 |
+| `symbols info` (no `--from`) | `get_symbol_info` | `--params` now supported via `params` arg |
+| `symbols suggest` | `suggest_symbol_template` | Pin-config → template matching |
 | `examples list` | `list_examples` | |
 | `examples get` | `get_example` | |
 | `analyze summary` | `analyze_project` | |
@@ -132,7 +133,7 @@ the row does not itself close the gap.
 | `lib fork-diff` | `fork_module` creates a local fork, but no MCP tool compares that fork with its immutable recorded origin | Reviewing fork drift requires the read-only CLI command |
 | `lib list` | No MCP lock-list tool; search/info expose catalog discovery and a project lock marker | Low impact: agents can inspect a known ID without mutating state |
 | `fmt --check` | `format` MCP tool always returns the reformatted text; there is no MCP way to ask "is this already formatted?" without diffing the result client-side | Minor — the information is derivable, but not as a single call |
-| `symbols render --params`, `symbols info --params` | `render_symbol`/`get_symbol_info` MCP tools take only `name` (see `NameArgs`, `aelm-mcp/src/server.rs`) | Parametric symbols (e.g. `op_amp` with `left`/`right` pin counts) cannot be rendered/inspected with non-default params via MCP |
+| `symbols render --params` | `render_symbol` MCP tool takes only `name`; `get_symbol_info` now accepts `params` (t240.3) | Parametric symbols cannot be *rendered* with non-default params via MCP; inspection is now supported |
 | `parts info --from`, `symbols list --scan-project`, `symbols info --from` | MCP args structs (`PartInfoArgs`, `CategoryArgs`, `NameArgs`) have no `from`/`scan_project` field | Library-authoring workflows that need to inspect an unpublished `.alib` file must use the CLI |
 | `check --strict-feature-version` | `validate` MCP tool always runs `aelm check --stdin --json` with no way to pass this flag | The lefthook pre-push strict-mode check is CLI-only, which is fine for a CI gate but means MCP `validate` cannot reproduce the exact gate an agent's push will hit |
 | `check --include-geometry` | `validate` MCP tool always runs `aelm check --stdin --json` with no way to pass this flag (t103.2) | An MCP-driven agent cannot get `DRC-W007` (pin-wire-crossing) folded into `validate`'s diagnostics — it must call `analyze_geometry` separately and interpret `pin-wire-crossing` findings itself. Intentional for now: this is an opt-in, layout/routing-cost L2 check, not part of the default DRC contract `validate` promises |
