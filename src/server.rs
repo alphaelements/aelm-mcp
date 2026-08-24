@@ -213,6 +213,55 @@ pub struct MirrorArgs {
     pub axis: String,
 }
 
+/// Field display properties for `set_field_display` (`t255` §3.1/§7.2).
+/// Every property is optional — omitted properties are left untouched on
+/// the target field's existing `fields {}` entry (N-03: this single tool
+/// covers visibility-only changes too, via `{ "visible": true }`).
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct FieldDisplayPropsArgs {
+    /// Show/hide the field.
+    #[serde(default)]
+    pub visible: Option<bool>,
+    /// Grid-unit `(dx, dy)` offset from the symbol origin.
+    #[serde(default)]
+    pub offset: Option<(f64, f64)>,
+    /// Text anchor: `left`, `middle`, `right`, `left_top`, `middle_top`,
+    /// `right_top`, `left_bottom`, `middle_bottom`, `right_bottom`.
+    #[serde(default)]
+    pub anchor: Option<String>,
+    /// Vertical text anchor override: `top`, `middle`, `baseline`, `bottom`.
+    #[serde(default)]
+    pub v_anchor: Option<String>,
+    /// Font size in mm.
+    #[serde(default)]
+    pub font_size: Option<f64>,
+    /// Font weight: `normal` or `bold`.
+    #[serde(default)]
+    pub font_weight: Option<String>,
+    /// Text rotation in degrees.
+    #[serde(default)]
+    pub rotation: Option<f64>,
+    /// Text color, e.g. `#cc0000`.
+    #[serde(default)]
+    pub color: Option<String>,
+    /// Display-format string with `${field_id}` placeholders.
+    #[serde(default)]
+    pub format: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SetFieldDisplayArgs {
+    /// Aelm circuit source (`.aelm` text).
+    pub source: String,
+    /// Instance name (e.g. `R1`).
+    pub instance: String,
+    /// Field ID (`designator`, `value`, `type_name`, a custom metadata
+    /// key, ...).
+    pub field: String,
+    /// Properties to set on the field's `fields {}` entry.
+    pub props: FieldDisplayPropsArgs,
+}
+
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct ConnectionArgs {
     /// Aelm circuit source (`.aelm` text).
@@ -622,6 +671,31 @@ impl AelmMcpServer {
         Parameters(a): Parameters<ConnectionArgs>,
     ) -> CallToolResult {
         tools::edit::apply_add_connection(&self.cli, &a.source, &a.from_pin, &a.to_pin).await
+    }
+
+    #[tool(
+        description = "Set field display properties (visible, offset, anchor, font, color, format) on one instance's `fields {}` entry. This is the sole entry point for field visibility too — pass `{ \"visible\": true }` in `props`. Returns modified source."
+    )]
+    async fn set_field_display(
+        &self,
+        Parameters(a): Parameters<SetFieldDisplayArgs>,
+    ) -> CallToolResult {
+        tools::edit::set_field_display(
+            &self.cli,
+            &a.source,
+            &a.instance,
+            &a.field,
+            a.props.visible,
+            a.props.offset,
+            a.props.anchor.as_deref(),
+            a.props.v_anchor.as_deref(),
+            a.props.font_size,
+            a.props.font_weight.as_deref(),
+            a.props.rotation,
+            a.props.color.as_deref(),
+            a.props.format.as_deref(),
+        )
+        .await
     }
 
     #[tool(description = "Delete a connection between two pins. Returns modified source.")]

@@ -360,6 +360,119 @@ The legacy `pins: [p1, p2, ...]` array form is still accepted for backward compa
 | `op_amp_power` | Op-amp power block | 2 | Rectangle, VCC top / VEE bottom. For `units{}` split (#138) |
 | `crystal` | Crystal | 2 | Crystal symbol |
 
+### fields Block (Field Display Control)
+
+Controls which pieces of information about an instance are drawn on the
+schematic — designator, value, part type name, MPN, custom metadata keys —
+and where/how each is drawn. Declared once at the part level as the library
+default, and optionally overridden per-instance (§4 `instances {}`).
+
+```aelm
+part TK15A20D {
+    pins { drain: passive @1  gate: passive @2  source: passive @3 }
+    symbol: transistor_nmos_enh
+    metadata {
+        mpn: "TK15A20D"
+        manufacturer: "Toshiba"
+        rating: "200V/15A"            // custom field (free-form key)
+    }
+    fields {
+        designator: { visible: true, offset: (3, -1), anchor: left_bottom }
+        value:      { visible: false }
+        type_name:  { visible: true, offset: (3, 1), anchor: left_top, font_size: 1.5 }
+        mpn:        { visible: true, offset: (3, 2), anchor: left_top }
+        rating:     { visible: true, offset: (3, 3), anchor: left_top, font_size: 1.2 }
+    }
+}
+```
+
+#### Standard fields
+
+Every instance implicitly has these fields; no declaration is needed to
+reference them in a `fields {}` block:
+
+| Field ID | Source | Default visibility | Description |
+|----------|--------|---------------------|--------------|
+| `designator` | instance name (net-tap: bound net name) | visible | R1, U1, GND, ... |
+| `value` | `value` param, or first param | visible, **except when the part's `symbol:` template is `ic`** (hidden by default) | 10k, 100n, ... |
+| `type_name` | part/instance type name | hidden | Resistor, TK15A20D, ... |
+| `footprint` | `footprints { default: ... }` | hidden | 0603, SOT-23, ... |
+| `mpn` | `metadata { mpn: ... }` | hidden | Manufacturer part number |
+| `manufacturer` | `metadata { manufacturer: ... }` | hidden | Manufacturer name |
+| `datasheet` | `metadata { datasheet: ... }` | hidden | Datasheet URL |
+| `description` | `metadata { description: ... }` | hidden | Part description |
+
+Any other key in `metadata { ... }` (e.g. `rating` above) is automatically
+available as a **custom field**, hidden by default until declared visible in
+a `fields {}` block. `params {}` values other than `value` are likewise
+referenceable by name.
+
+#### Field properties
+
+| Property | Type | Default | Description |
+|----------|------|---------|--------------|
+| `visible` | bool | field-dependent (table above) | Show/hide this field |
+| `offset` | `(dx, dy)` | auto-placed | Grid-unit offset from the symbol origin (symbol-local, follows mirror/rotate) |
+| `anchor` | enum | `middle` | Text anchor — 9-way shorthand (below) or a horizontal-only value (`left`/`middle`/`right`) |
+| `v_anchor` | enum | `middle` | Vertical text anchor override: `top` / `middle` / `baseline` / `bottom` (use together with a horizontal-only `anchor`) |
+| `font_size` | number (mm) | stylesheet default (1.8mm) | Font size |
+| `font_weight` | `normal` \| `bold` | `normal` | Font weight |
+| `rotation` | number (deg) | 0 | Text rotation |
+| `color` | hex color | stylesheet `font_color` | Text color |
+| `format` | string | none | `${field_id}` template (below) |
+
+`anchor` accepts the 9-way shorthand `left_top` / `middle_top` / `right_top`
+/ `left` / `middle` / `right` / `left_bottom` / `middle_bottom` /
+`right_bottom`, which sets both the horizontal and vertical anchor in one
+token. For a `baseline` vertical anchor (not expressible via the shorthand),
+combine a horizontal-only `anchor` with an explicit `v_anchor: baseline`.
+
+#### Format strings
+
+`format` composes multiple fields' raw values into one displayed field.
+Expansion is exactly one level deep (a referenced field's own `format`, if
+any, is never consulted, so no cycle is possible); an empty referenced value
+omits its placeholder, and an unresolvable field ID emits a `W_FIELD_001`
+warning and expands to an empty string.
+
+```aelm
+fields {
+    detail: { visible: true, format: "${manufacturer} ${mpn} (${rating})",
+              offset: (3, 3), anchor: left_top }
+}
+```
+
+A field ID that only exists via `format` (no standard/param/metadata value
+source of its own) is a **virtual field** — display-only, excluded from
+`extract_bom` output.
+
+#### Instance-level overrides
+
+`instances { ... }` accepts the same `fields {}` block as an inline hint,
+overriding the part's own defaults per-property (unspecified properties
+still inherit from the part-level declaration, which in turn inherits from
+the builtin defaults above):
+
+```aelm
+instances {
+    QA: TK15A20D place: (40, 40) fields {
+        type_name: { visible: true }
+        rating: { visible: true, offset: (5, 2) }
+    }
+}
+```
+
+Cascade order (highest priority first): instance `fields {}` → part
+`fields {}` → builtin default.
+
+#### `fields {}` vs `notes {}`
+
+Use `fields {}` for structured part metadata that should cascade from the
+part definition and appear in `extract_bom` (MPN, rating, custom
+manufacturer data). Use `notes {}` for free-text annotations that are not
+part data (design rationale, TODOs) — `notes {}` is never included in BOM
+output and has no part-level cascade.
+
 ---
 
 ## §4 Module Definition
