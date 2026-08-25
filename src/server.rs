@@ -82,6 +82,32 @@ pub struct NameArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SymbolInfoArgs {
+    /// Symbol template name (e.g. `resistor`, `ic`).
+    pub name: String,
+    /// Optional parameters for parametric templates (e.g. `[{"name":"left","value":4}]`).
+    #[serde(default)]
+    pub params: Vec<ParamPair>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ParamPair {
+    /// Parameter name (e.g. `left`, `right`, `pins`).
+    pub name: String,
+    /// Parameter value (unsigned integer).
+    pub value: u32,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SuggestSymbolArgs {
+    /// Pin specs as `NAME:ROLE` (e.g. `["G:gate","D:drain","S:source"]`).
+    pub pins: Vec<String>,
+    /// Optional free-text hint matched against template name/kind.
+    #[serde(default)]
+    pub kind_hint: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct CategoryArgs {
     /// Optional category filter.
     #[serde(default)]
@@ -185,6 +211,55 @@ pub struct MirrorArgs {
     pub instance: String,
     /// Mirror axis: `x` or `y`.
     pub axis: String,
+}
+
+/// Field display properties for `set_field_display` (`t255` §3.1/§7.2).
+/// Every property is optional — omitted properties are left untouched on
+/// the target field's existing `fields {}` entry (N-03: this single tool
+/// covers visibility-only changes too, via `{ "visible": true }`).
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct FieldDisplayPropsArgs {
+    /// Show/hide the field.
+    #[serde(default)]
+    pub visible: Option<bool>,
+    /// Grid-unit `(dx, dy)` offset from the symbol origin.
+    #[serde(default)]
+    pub offset: Option<(f64, f64)>,
+    /// Text anchor: `left`, `middle`, `right`, `left_top`, `middle_top`,
+    /// `right_top`, `left_bottom`, `middle_bottom`, `right_bottom`.
+    #[serde(default)]
+    pub anchor: Option<String>,
+    /// Vertical text anchor override: `top`, `middle`, `baseline`, `bottom`.
+    #[serde(default)]
+    pub v_anchor: Option<String>,
+    /// Font size in mm.
+    #[serde(default)]
+    pub font_size: Option<f64>,
+    /// Font weight: `normal` or `bold`.
+    #[serde(default)]
+    pub font_weight: Option<String>,
+    /// Text rotation in degrees.
+    #[serde(default)]
+    pub rotation: Option<f64>,
+    /// Text color, e.g. `#cc0000`.
+    #[serde(default)]
+    pub color: Option<String>,
+    /// Display-format string with `${field_id}` placeholders.
+    #[serde(default)]
+    pub format: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SetFieldDisplayArgs {
+    /// Aelm circuit source (`.aelm` text).
+    pub source: String,
+    /// Instance name (e.g. `R1`).
+    pub instance: String,
+    /// Field ID (`designator`, `value`, `type_name`, a custom metadata
+    /// key, ...).
+    pub field: String,
+    /// Properties to set on the field's `fields {}` entry.
+    pub props: FieldDisplayPropsArgs,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -361,6 +436,21 @@ pub struct FetchLibrariesArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ForkModuleArgs {
+    /// Stable external module ID or project alias recorded in `aelm.lock`.
+    pub module: String,
+    /// Project `.aproj` file. The tool adds the fork as a local path library.
+    pub project: String,
+    /// New PascalCase local module type and library alias.
+    pub name: String,
+    /// New, empty output directory, resolved relative to the project.
+    pub output_dir: String,
+    /// Optional CLI Git-cache root override.
+    #[serde(default)]
+    pub cache_dir: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct InstantiateModuleArgs {
     /// New local instance identifier, for example `DEC1`.
     pub instance: String,
@@ -476,10 +566,22 @@ impl AelmMcpServer {
     }
 
     #[tool(
-        description = "Get detailed information about a symbol template (pins, bounds, draw commands)."
+        description = "Get detailed information about a symbol template (pins, bounds, metadata). Pass params for parametric templates like ic(left:4, right:4)."
     )]
-    async fn get_symbol_info(&self, Parameters(a): Parameters<NameArgs>) -> CallToolResult {
-        tools::symbols::get_symbol_info(&self.cli, &a.name).await
+    async fn get_symbol_info(&self, Parameters(a): Parameters<SymbolInfoArgs>) -> CallToolResult {
+        let params: Vec<(String, u32)> =
+            a.params.iter().map(|p| (p.name.clone(), p.value)).collect();
+        tools::symbols::get_symbol_info(&self.cli, &a.name, &params).await
+    }
+
+    #[tool(
+        description = "Suggest builtin symbol templates matching a pin configuration. Returns ranked candidates with scores."
+    )]
+    async fn suggest_symbol_template(
+        &self,
+        Parameters(a): Parameters<SuggestSymbolArgs>,
+    ) -> CallToolResult {
+        tools::symbols::suggest_symbol_template(&self.cli, &a.pins, a.kind_hint.as_deref()).await
     }
 
     #[tool(description = "List bundled example circuits.")]
@@ -569,6 +671,31 @@ impl AelmMcpServer {
         Parameters(a): Parameters<ConnectionArgs>,
     ) -> CallToolResult {
         tools::edit::apply_add_connection(&self.cli, &a.source, &a.from_pin, &a.to_pin).await
+    }
+
+    #[tool(
+        description = "Set field display properties (visible, offset, anchor, font, color, format) on one instance's `fields {}` entry. This is the sole entry point for field visibility too — pass `{ \"visible\": true }` in `props`. Returns modified source."
+    )]
+    async fn set_field_display(
+        &self,
+        Parameters(a): Parameters<SetFieldDisplayArgs>,
+    ) -> CallToolResult {
+        tools::edit::set_field_display(
+            &self.cli,
+            &a.source,
+            &a.instance,
+            &a.field,
+            a.props.visible,
+            a.props.offset,
+            a.props.anchor.as_deref(),
+            a.props.v_anchor.as_deref(),
+            a.props.font_size,
+            a.props.font_weight.as_deref(),
+            a.props.rotation,
+            a.props.color.as_deref(),
+            a.props.format.as_deref(),
+        )
+        .await
     }
 
     #[tool(description = "Delete a connection between two pins. Returns modified source.")]
@@ -725,6 +852,13 @@ impl AelmMcpServer {
     }
 
     #[tool(
+        description = "Suggest pin placement candidates for SVG artwork without <aelm:pin> elements. Returns a JSON report listing vertices and edge midpoints with recommended pin directions."
+    )]
+    async fn suggest_symbol_pins(&self, Parameters(a): Parameters<SvgArg>) -> CallToolResult {
+        tools::library::suggest_symbol_pins(&self.cli, &a.svg).await
+    }
+
+    #[tool(
         description = "Search a local public part catalog by stable ID. Read-only: no network access and no file writes."
     )]
     async fn search_libraries(
@@ -756,6 +890,21 @@ impl AelmMcpServer {
             a.cache_dir.as_deref(),
             a.offline,
             a.locked,
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Fork an immutable external module into an editable project-local library. Writes the output directory and updates the project .aproj; refuses collisions and non-empty outputs."
+    )]
+    async fn fork_module(&self, Parameters(a): Parameters<ForkModuleArgs>) -> CallToolResult {
+        tools::library::fork_module(
+            &self.cli,
+            &a.module,
+            &a.project,
+            &a.name,
+            &a.output_dir,
+            a.cache_dir.as_deref(),
         )
         .await
     }

@@ -57,7 +57,8 @@ which is what must be compared against the CLI's exit-code-derived
 | `parts search` | `search_parts` | |
 | `parts info` (no `--from`) | `get_part_info` | See §3 for custom-`.alib`-path gap |
 | `symbols list` (no `--scan-project`) | `list_symbols` | See §3 |
-| `symbols info` (no `--from`/`--params`) | `get_symbol_info` | See §3 |
+| `symbols info` (no `--from`) | `get_symbol_info` | `--params` now supported via `params` arg |
+| `symbols suggest` | `suggest_symbol_template` | Pin-config → template matching |
 | `examples list` | `list_examples` | |
 | `examples get` | `get_example` | |
 | `analyze summary` | `analyze_project` | |
@@ -79,8 +80,11 @@ which is what must be compared against the CLI's exit-code-derived
 | `lib search` (with `--kind part`) | `search_libraries` | Local catalog only; read-only |
 | `lib info` (with `--kind part`) | `get_library_info` | Local catalog only; includes immutable locators |
 | `lib fetch` | `fetch_libraries` | Explicit side effect: may write lock/cache and use the network |
+| `lib fork` | `fork_module` | Explicit side effect: creates a local library and atomically updates `.aproj`; no network access (requires a fetched immutable checkout) |
 | `lib search` (with `--kind module`) | `search_modules` | Local catalog only; read-only |
 | `lib info` (with `--kind module`) | `get_module` | Local catalog only; includes definition and dependency metadata |
+| `lib suggest-pins` | `suggest_symbol_pins` | SVG pin candidate suggestion; returns vertices and edge midpoints with recommended directions |
+| `fields set` | `set_field_display` | `t255` §6.1/§7.2 — sets `visible`/`offset`/`anchor`/... on one instance's `fields {}` entry (reverse-sync); N-03: sole entry point, no separate visibility-only tool |
 
 ## §2 MCP-only capabilities (no CLI equivalent — intentional, not a gap)
 
@@ -124,14 +128,19 @@ the row does not itself close the gap.
 | `apply-note-delete` | No MCP tool | The 5 `apply-note-*` commands (#189 follow-up) have zero MCP coverage — an MCP-only agent cannot manipulate notes at all beyond what `apply_create_group`/etc. touch incidentally |
 | `lib compile` (`--to-json`, `.alib`⇄JSON conversion) | `compile_svg_to_symbol` only covers SVG → `.alib symbol {}`; the reverse and `.alib`⇄JSON directions are not exposed | Library-authoring round-trips need the CLI directly |
 | `lib update` | No MCP update tool; agents can use explicit `fetch_libraries` for initial/locked resolution only | Version-changing selection remains a deliberate CLI operation |
+| `lib vendor` | No MCP tool writes a project-bundled `.aelm-vendor/` snapshot | Shipping an offline-reproducible project remains an explicit CLI/release workflow |
+| `lib vendor-status` | No MCP tool audits `.aelm-vendor/` freshness or tampering against `aelm.lock` | An MCP-only agent cannot run the vendor pre-ship integrity check directly |
+| `lib vendor-update` | No MCP tool combines dependency update with rebuilding `.aelm-vendor/` | Version selection plus replacement of the project-bundled snapshot remains a deliberate CLI operation |
+| `lib fork-diff` | `fork_module` creates a local fork, but no MCP tool compares that fork with its immutable recorded origin | Reviewing fork drift requires the read-only CLI command |
 | `lib list` | No MCP lock-list tool; search/info expose catalog discovery and a project lock marker | Low impact: agents can inspect a known ID without mutating state |
 | `fmt --check` | `format` MCP tool always returns the reformatted text; there is no MCP way to ask "is this already formatted?" without diffing the result client-side | Minor — the information is derivable, but not as a single call |
-| `symbols render --params`, `symbols info --params` | `render_symbol`/`get_symbol_info` MCP tools take only `name` (see `NameArgs`, `aelm-mcp/src/server.rs`) | Parametric symbols (e.g. `op_amp` with `left`/`right` pin counts) cannot be rendered/inspected with non-default params via MCP |
+| `symbols render --params` | `render_symbol` MCP tool takes only `name`; `get_symbol_info` now accepts `params` (t240.3) | Parametric symbols cannot be *rendered* with non-default params via MCP; inspection is now supported |
 | `parts info --from`, `symbols list --scan-project`, `symbols info --from` | MCP args structs (`PartInfoArgs`, `CategoryArgs`, `NameArgs`) have no `from`/`scan_project` field | Library-authoring workflows that need to inspect an unpublished `.alib` file must use the CLI |
 | `check --strict-feature-version` | `validate` MCP tool always runs `aelm check --stdin --json` with no way to pass this flag | The lefthook pre-push strict-mode check is CLI-only, which is fine for a CI gate but means MCP `validate` cannot reproduce the exact gate an agent's push will hit |
 | `check --include-geometry` | `validate` MCP tool always runs `aelm check --stdin --json` with no way to pass this flag (t103.2) | An MCP-driven agent cannot get `DRC-W007` (pin-wire-crossing) folded into `validate`'s diagnostics — it must call `analyze_geometry` separately and interpret `pin-wire-crossing` findings itself. Intentional for now: this is an opt-in, layout/routing-cost L2 check, not part of the default DRC contract `validate` promises |
 | `pipeline` | Not a real gap — every stage (`parse`/`check`/`render`) already has an MCP tool; `pipeline` exists purely as a same-process perf optimization (Issue #210) with no capability of its own | Documented here so `check-cli-mcp-parity.sh` does not flag it as a false-positive gap |
 | `generate-bench-fixture` | Not a real gap — a dev/CI-only tool (t97) that synthesizes a synthetic benchmark circuit fixture for the L6 perf-bench harness (`scripts/bench-smoke.sh`, `aelm_render::bench_fixture_gen`); it has no circuit-design use case and is intentionally not exposed as an MCP tool | Documented here so `check-cli-mcp-parity.sh` does not flag it as a false-positive gap |
+| `fields list` | No MCP tool dumps the fully-resolved (structural-cascade) field set for an instance | Not a hard gap: `get_module`/`parse` already surface `PartDef.fields`/`InstanceDef.fields` (the raw DSL declarations) via existing MCP tools; only the final resolved cascade (builtin -> part -> instance merge) has no MCP tool of its own |
 
 ## §4 GUI-only capabilities (no CLI/MCP equivalent)
 

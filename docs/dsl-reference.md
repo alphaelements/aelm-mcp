@@ -308,6 +308,10 @@ part PartName {
 }
 ```
 
+### Symbols Are Shared Across Parts
+
+The `symbol:` field is a reference into a shared symbol catalog (`SymbolRef { template_name, params }`), not a private drawing owned by one part. Many parts point at the same `(template, params)` pair — for example, `LM358` and `Timer555` in `stdlib/parts/ic.alib` both declare `symbol: ic(left: 4, right: 4)`, sharing one rectangular-body template distinguished only by pin lists and `metadata`. Before creating a new custom symbol, check whether an existing template + params combination already fits your pin count and package shape (use `list_symbols()`).
+
 ### units Block (Multi-Unit Parts)
 
 Splits a single physical package into multiple symbols (units). Used for parts such as the LM358 dual op-amp.
@@ -355,6 +359,119 @@ The legacy `pins: [p1, p2, ...]` array form is still accepted for backward compa
 | `op_amp_signal` | Op-amp (signal-only) | 3 | Triangle without supply stubs. For `units{}` split (#138) |
 | `op_amp_power` | Op-amp power block | 2 | Rectangle, VCC top / VEE bottom. For `units{}` split (#138) |
 | `crystal` | Crystal | 2 | Crystal symbol |
+
+### fields Block (Field Display Control)
+
+Controls which pieces of information about an instance are drawn on the
+schematic — designator, value, part type name, MPN, custom metadata keys —
+and where/how each is drawn. Declared once at the part level as the library
+default, and optionally overridden per-instance (§4 `instances {}`).
+
+```aelm
+part TK15A20D {
+    pins { drain: passive @1  gate: passive @2  source: passive @3 }
+    symbol: transistor_nmos_enh
+    metadata {
+        mpn: "TK15A20D"
+        manufacturer: "Toshiba"
+        rating: "200V/15A"            // custom field (free-form key)
+    }
+    fields {
+        designator: { visible: true, offset: (3, -1), anchor: left_bottom }
+        value:      { visible: false }
+        type_name:  { visible: true, offset: (3, 1), anchor: left_top, font_size: 1.5 }
+        mpn:        { visible: true, offset: (3, 2), anchor: left_top }
+        rating:     { visible: true, offset: (3, 3), anchor: left_top, font_size: 1.2 }
+    }
+}
+```
+
+#### Standard fields
+
+Every instance implicitly has these fields; no declaration is needed to
+reference them in a `fields {}` block:
+
+| Field ID | Source | Default visibility | Description |
+|----------|--------|---------------------|--------------|
+| `designator` | instance name (net-tap: bound net name) | visible | R1, U1, GND, ... |
+| `value` | `value` param, or first param | visible, **except when the part's `symbol:` template is `ic`** (hidden by default) | 10k, 100n, ... |
+| `type_name` | part/instance type name | hidden | Resistor, TK15A20D, ... |
+| `footprint` | `footprints { default: ... }` | hidden | 0603, SOT-23, ... |
+| `mpn` | `metadata { mpn: ... }` | hidden | Manufacturer part number |
+| `manufacturer` | `metadata { manufacturer: ... }` | hidden | Manufacturer name |
+| `datasheet` | `metadata { datasheet: ... }` | hidden | Datasheet URL |
+| `description` | `metadata { description: ... }` | hidden | Part description |
+
+Any other key in `metadata { ... }` (e.g. `rating` above) is automatically
+available as a **custom field**, hidden by default until declared visible in
+a `fields {}` block. `params {}` values other than `value` are likewise
+referenceable by name.
+
+#### Field properties
+
+| Property | Type | Default | Description |
+|----------|------|---------|--------------|
+| `visible` | bool | field-dependent (table above) | Show/hide this field |
+| `offset` | `(dx, dy)` | auto-placed | Grid-unit offset from the symbol origin (symbol-local, follows mirror/rotate) |
+| `anchor` | enum | `middle` | Text anchor — 9-way shorthand (below) or a horizontal-only value (`left`/`middle`/`right`) |
+| `v_anchor` | enum | `middle` | Vertical text anchor override: `top` / `middle` / `baseline` / `bottom` (use together with a horizontal-only `anchor`) |
+| `font_size` | number (mm) | stylesheet default (1.27mm) | Font size |
+| `font_weight` | `normal` \| `bold` | `normal` | Font weight |
+| `rotation` | number (deg) | 0 | Text rotation |
+| `color` | hex color | stylesheet `font_color` | Text color |
+| `format` | string | none | `${field_id}` template (below) |
+
+`anchor` accepts the 9-way shorthand `left_top` / `middle_top` / `right_top`
+/ `left` / `middle` / `right` / `left_bottom` / `middle_bottom` /
+`right_bottom`, which sets both the horizontal and vertical anchor in one
+token. For a `baseline` vertical anchor (not expressible via the shorthand),
+combine a horizontal-only `anchor` with an explicit `v_anchor: baseline`.
+
+#### Format strings
+
+`format` composes multiple fields' raw values into one displayed field.
+Expansion is exactly one level deep (a referenced field's own `format`, if
+any, is never consulted, so no cycle is possible); an empty referenced value
+omits its placeholder, and an unresolvable field ID emits a `W_FIELD_001`
+warning and expands to an empty string.
+
+```aelm
+fields {
+    detail: { visible: true, format: "${manufacturer} ${mpn} (${rating})",
+              offset: (3, 3), anchor: left_top }
+}
+```
+
+A field ID that only exists via `format` (no standard/param/metadata value
+source of its own) is a **virtual field** — display-only, excluded from
+`extract_bom` output.
+
+#### Instance-level overrides
+
+`instances { ... }` accepts the same `fields {}` block as an inline hint,
+overriding the part's own defaults per-property (unspecified properties
+still inherit from the part-level declaration, which in turn inherits from
+the builtin defaults above):
+
+```aelm
+instances {
+    QA: TK15A20D place: (40, 40) fields {
+        type_name: { visible: true }
+        rating: { visible: true, offset: (5, 2) }
+    }
+}
+```
+
+Cascade order (highest priority first): instance `fields {}` → part
+`fields {}` → builtin default.
+
+#### `fields {}` vs `notes {}`
+
+Use `fields {}` for structured part metadata that should cascade from the
+part definition and appear in `extract_bom` (MPN, rating, custom
+manufacturer data). Use `notes {}` for free-text annotations that are not
+part data (design rationale, TODOs) — `notes {}` is never included in BOM
+output and has no part-level cascade.
 
 ---
 
@@ -422,6 +539,98 @@ Use pin aliasing for:
 - **Connectors** (always — `pin_1` is meaningless without context)
 - **Generic passives** when the circuit context gives them a role
 - **Multi-unit ICs** where unit names aren't descriptive enough
+
+### meta Block (Module Metadata + Published Parameters)
+
+Declares publish-facing metadata and which of the module's own `params {}`
+entries a caller may override via `overrides { ... }` on an instance.
+
+```aelm
+module PowerSupply {
+    meta {
+        description: "Adjustable power supply"
+        author: "AlphaElements"
+        license: "MIT"
+        version: "1.0.0"
+        params { cap_value, output_voltage }   // names only — no values here
+    }
+    params {
+        cap_value: Farad = 100n        // default value lives here
+        output_voltage: Float = 3.3
+        internal_gain: Float = 2.0     // not published — cannot be overridden
+    }
+    instances {
+        C1: Capacitor(capacitance: cap_value)   // plain identifier reference, no $ prefix
+    }
+}
+```
+
+- `description` / `author` / `license` / `version` are plain strings.
+- `params { name, name, ... }` inside `meta {}` is a **declaration only** —
+  it lists which names are override-able. The actual default value always
+  lives in the module's own top-level `params {}` block (unchanged syntax).
+- A name listed in `meta { params { ... } }` that has no matching
+  `params { name: ... }` entry is `E_META_001` at build time.
+- `meta {}` is optional. `aelm lib validate --strict` requires it on every
+  module in a published `.alib` (finding code `L009`).
+
+When `aelm lib fork` / MCP `fork_module` copies a published module into an
+editable local library, it adds immutable origin metadata:
+
+```aelm
+meta {
+    forked_from {
+        id: "@aelm/modules/rp2350-reference"
+        version: "1.0.0"
+        commit: "fe55f7833a4914462cb3defbd7bcb645c2e82e48"
+        forked_at: "2026-08-14"
+    }
+}
+```
+
+All four fields are required (`E_META_002` if one is missing). Treat
+`forked_from` as provenance: edit the fork's circuit contents and normal
+metadata, but keep the origin values intact so `aelm lib fork-diff` can locate
+the upstream module.
+
+### Instance `overrides { ... }` (Caller-Side Parameter Override)
+
+Overrides one or more of a module's *published* parameters from the calling
+instance, without touching the module's own source.
+
+```aelm
+instances {
+    PS1: PowerSupply place: (0, 0) overrides {
+        cap_value: 220n
+    }
+}
+```
+
+- `overrides { ... }` is a peer of the usual instance hints (`place:`,
+  `rot:`, `lock:`) — same authoring position, right before an optional
+  per-unit override block.
+- Only keys published via the target module's `meta { params { ... } }` are
+  accepted; any other key is `E_PARAM_001`.
+- Override values reuse the same expression grammar as `instances { ... (key:
+  value) }` — parameter references are resolved against the *calling*
+  module's own `params {}`, same as any other instance parameter value.
+- If an override value is a part/module type name and it resolves to a
+  different pin-name set than the parameter's default, a `W_PARAM_001`
+  warning is raised (not an error — intentional pin-incompatible swaps are
+  still allowed).
+- Parameter references (bare identifiers) only resolve inside
+  `instances {}` parameter values, `overrides {}` values, `calcs {}`
+  formulas, and `params {}` default expressions. Everywhere else — net
+  names, pin names, port names, `meta {}` field values — an identifier is
+  always a literal, never a parameter reference.
+
+**Current limitation**: `overrides {}` is parsed, validated, and stored on
+the instance, but does not yet reach rendering/layout/DRC output — a module
+type instantiated with different `overrides {}` values currently produces
+identical schematic output. Per-instance override reevaluation (drill-down
+rendering that actually reflects the overridden value) is tracked as a
+follow-up task. Only the parse/validate contract above (grammar,
+`E_PARAM_001`, `E_META_001`, `W_PARAM_001`) is currently guaranteed.
 
 ### connections Block
 
@@ -711,6 +920,49 @@ U3: LM358 expand: false     // Explicit package form (same as default)
 | `true` | Split into per-unit symbols |
 | `false` | Render one package-level symbol (same as None) |
 
+### unfold: — Inline module expansion (t205)
+
+Renders a module-reference instance's internal circuit inline, in place, instead of a collapsed drill-down block. A bare marker (no value, no `true`/`false`) — presence means "unfold", absence means "collapsed".
+
+```aelm
+module Sub {
+    instances {
+        R1: Resistor
+    }
+}
+
+module Top {
+    instances {
+        U1: Sub place: (10, 5)          // Collapsed: a single drill-down box labeled "Sub"
+        U2: Sub place: (30, 5) unfold:  // Inline-expanded: R1 renders directly inside U2's box
+    }
+}
+```
+
+Cross-file targets work the same way, resolved through a top-level `use "sibling.aelm"` import (`use`-imported modules only — never a part, and only from a `.aelm` file, never `.alib`):
+
+```aelm
+use "board.aelm"   // declares `module PowerRail { ... }`
+
+module Top {
+    instances {
+        U1: PowerRail place: (10, 5) unfold:  // Expands PowerRail's internal circuit inline
+    }
+}
+```
+
+| Aspect | Behaviour |
+|--------|-----------|
+| Syntax | Bare `unfold:` token — no value, no `unfold: true` form |
+| Applicability | **Any module, same-file or cross-file.** `type_name` must resolve to a `module { ... }` — either declared in the same `.aelm` file, or reachable through a `use` import (only `.aelm` files carry `module {}` definitions; `.alib` files carry parts/symbols only). Part instances (same-file or cross-file) cannot carry `unfold:` |
+| On a part instance | `E_BD_107` (error) — a part has no internal circuit to expand. Fires for both same-file and `use`-imported parts |
+| Circular reference (A unfolds B, B unfolds A) | `E_BD_108` (error); detected both within one file and across files. The offending instance falls back to a collapsed drill-down block instead of recursing forever |
+| On a `type_name` that resolves nowhere at all (typo, never imported) | Not `unfold:`-specific — reported by the ordinary unresolved-type-reference diagnostic, the same as any other unknown `type_name` |
+| Canvas gestures | Right-click "Unfold" (adds `unfold:`) on an eligible collapsed module instance; right-click "Fold" or double-click (removes `unfold:`) on an already-expanded one |
+| Cache invalidation (VS Code) | Editing a cross-file `unfold:` target's own `.aelm` file (in another tab, another window, or externally) invalidates the consumer's canvas and re-renders it |
+
+**How this differs from `expand:`**: `expand:` toggles a *multi-unit part's* rendering between one package symbol and per-unit symbols — the part itself never has an internal circuit to draw. `unfold:` inline-expands a *module's* internal instances/connections in place, replacing the module's collapsed drill-down box with its actual contents rendered at the parent's coordinate scope. The two apply to disjoint instance kinds (part vs. module) and cannot both appear on the same instance.
+
 ### nc: — No-Connect annotation (#186)
 
 Marks pins as intentionally unconnected; suppresses DRC-E001 (unconnected pin) and DRC-W001 (floating bidirectional) for the marked pins.
@@ -889,9 +1141,75 @@ part CustomResistor {
 
 **Pin convention (same as built-ins)**: `direction` is outward (away from the body), `position` is where the pin meets the body, and `pin_length` extends the stub. The wire endpoint `position + direction × pin_length` must land on an integer grid (`E_SYM_003`).
 
-**Validation codes**: `E_SYM_002` duplicate position, `E_SYM_003` off-grid stub tip, `E_SYM_004` duplicate pin name, `E_SYM_005` empty draw block, `E_SYM_006` empty pins block, `E_SYM_007` built-in name collision, `E_SYM_008` duplicate symbol name; `W_SYM_001` pin outside bbox, `W_SYM_002` only one draw command.
+**Validation codes**: `E_SYM_002` duplicate position, `E_SYM_003` off-grid stub tip, `E_SYM_004` duplicate pin name, `E_SYM_005` empty draw block, `E_SYM_006` empty pins block, `E_SYM_007` built-in name collision, `E_SYM_008` duplicate symbol name, `E_SYM_009` unknown `kind` in `metadata {}` block, `E_SYM_010` unknown pin `role`; `W_SYM_001` pin outside bbox, `W_SYM_002` only one draw command.
+
+#### Custom Symbol Metadata (`metadata {}`, pin `{ role: }`)
+
+Custom symbols can carry optional structured metadata for template matching
+(`suggest_symbol_template`) and programmatic discovery:
+
+```
+symbol MyMosfet {
+    metadata {
+        kind: transistor_mosfet_n_unspecified
+        description: "Custom 4-pin N-ch MOSFET with Kelvin source"
+    }
+    pins {
+        G: left  { role: gate }
+        D: up    { role: drain }
+        S: down  { role: source }
+        KS: down { role: source }
+    }
+    draw { ... }
+}
+```
+
+- `metadata {}` is optional; omit it entirely for symbols without metadata.
+- `kind:` accepts any value from `SymbolKind` in snake_case (e.g. `resistor`,
+  `transistor_mosfet_n_enhancement`, `diode`). Unknown values raise `E_SYM_009`.
+- `description:` is a free-text string in double quotes.
+- `{ role: <role> }` after a pin direction is optional. Accepted roles match
+  `PinRole` in snake_case (e.g. `gate`, `drain`, `anode`, `passive_terminal`).
+  Unknown values raise `E_SYM_010`.
+
+### Symbol Template Metadata and Matching
+
+Every builtin symbol template carries structured metadata accessible via
+`get_symbol_info` (includes `metadata` object with `symbol_kind`, `pin_roles`,
+`pin_count`, `params_schema`, `description`).
+
+**`get_symbol_info`** now accepts an optional `params` argument for parametric
+templates (e.g. `ic`, `connector`):
+
+```json
+{ "name": "ic", "params": [{"name": "left", "value": 4}, {"name": "right", "value": 4}] }
+```
+
+**`suggest_symbol_template`** matches a pin configuration against all builtin
+templates and returns ranked candidates:
+
+```json
+{
+  "pins": ["G:gate", "D:drain", "S:source"],
+  "kind_hint": "transistor_mosfet"
+}
+```
+
+Returns candidates sorted by score (symbol_kind match +0.4, pin count +0.3,
+pin role match +0.2, kind_hint +0.1, parametric penalty −0.2).
 
 See the public wiki page [Custom Symbol Authoring](https://github.com/alphaelements/aelm/wiki/en-Symbol-Authoring) for the full reference.
+
+### SVG-to-Symbol Workflow Tools
+
+Two MCP tools assist with converting external SVG artwork into custom `symbol {}` blocks:
+
+| Tool | Purpose | CLI equivalent |
+|---|---|---|
+| `suggest_symbol_pins` | Analyse an SVG without `<aelm:pin>` tags and return a JSON report of candidate pin positions (vertices, edge midpoints) with recommended directions. Use this first to decide where pins should go. | `aelm lib suggest-pins <src.svg> --json` |
+| `compile_svg_to_symbol` | Convert an SVG (with `<aelm:pin>` tags already placed) into an Aelm `symbol {}` block ready for inclusion in an `.alib` file. | `aelm lib compile --to-aelm <src.svg>` |
+
+**Typical workflow**: (1) call `suggest_symbol_pins` to see candidate points, (2) add `<aelm:pin>` elements to the SVG at the chosen positions, (3) call `compile_svg_to_symbol` to produce the final `symbol {}` block.
 
 ---
 
@@ -964,8 +1282,6 @@ attribute, available on both `instances {}` entries and `block(...)` entries:
 module MainBoard {
     instances {
         MCU: SomeMcu pcb: "main_board" place: (4, 4)
-    }
-    block_instances {
         PWR: block(shape: rect, label: "Power") pcb: "power_board" place: (30, 4)
     }
 }
@@ -976,9 +1292,24 @@ module MainBoard {
 1. Instance-site `pcb:` specified directly on the instance/block
 2. The block's own `pcb_scope` (for nested blocks referencing themselves)
 3. The nearest ancestor block's `pcb_scope`, walking up the nesting path toward the root
-4. `ModuleDef.pcb_scope` — a module-wide default. There is currently no `.aelm`
-   syntax to set this directly on a `module { }` declaration; it exists as an
-   IR-level fallback field (settable programmatically, e.g. by future tooling)
+4. `ModuleDef.pcb_scope` — a module-wide default, settable directly on a
+   `module { }` declaration with a single `pcb: "<name>"` line placed at the
+   module's top level (same position as `stereotype:`), applied to every
+   instance/block in the module that does not resolve its own `pcb_scope`
+   through steps 1-3:
+
+   ```aelm
+   module MainBoard {
+       pcb: "main_board"
+       instances {
+           MCU: SomeMcu place: (4, 4)
+           PWR: block(shape: rect, label: "Power") pcb: "power_board" place: (30, 4)
+       }
+   }
+   ```
+
+   Here `MCU` inherits the module default `"main_board"`, while `PWR` keeps
+   its own `pcb: "power_board"` (step 2 beats step 4).
 
 A block with `module_ref` (a type reference into another module) does **not**
 inherit `pcb_scope` from the referencing site — the referenced module's own

@@ -24,6 +24,19 @@ async fn run_apply(
     source: &str,
     extra: &[&str],
 ) -> CallToolResult {
+    run_apply_with_sidecar(cli, &[subcommand], source, None, extra).await
+}
+
+/// Like [`run_apply`], but for a multi-token subcommand path (e.g. `aelm
+/// fields set <file> ...`, where `"fields"` and `"set"` must be two
+/// separate process arguments — `Command::args` does not split on
+/// whitespace within one `&str`).
+async fn run_apply_multi(
+    cli: &AelmCli,
+    subcommand: &[&str],
+    source: &str,
+    extra: &[&str],
+) -> CallToolResult {
     run_apply_with_sidecar(cli, subcommand, source, None, extra).await
 }
 
@@ -40,7 +53,7 @@ async fn run_apply(
 /// calls, since each call is a fresh CLI process on a fresh temp file).
 async fn run_apply_with_sidecar(
     cli: &AelmCli,
-    subcommand: &str,
+    subcommand: &[&str],
     source: &str,
     astyle_source: Option<&str>,
     extra: &[&str],
@@ -63,7 +76,9 @@ async fn run_apply_with_sidecar(
         }
     }
 
-    let mut args: Vec<&str> = vec![subcommand, &path];
+    let mut args: Vec<&str> = Vec::with_capacity(subcommand.len() + extra.len() + 3);
+    args.extend_from_slice(subcommand);
+    args.push(&path);
     args.extend_from_slice(extra);
     args.push("--dry-run");
     args.push("--json");
@@ -115,6 +130,76 @@ pub async fn apply_mirror(
     run_apply(cli, "apply-mirror", source, &[instance, axis]).await
 }
 
+/// `set_field_display` — set field display properties (`visible`,
+/// `offset`, `anchor`, ...) on one instance's `fields {}` entry (`t255`
+/// §6.1/§7.2). CLI: `aelm fields set <file> <instance> <field> [flags]
+/// --dry-run --json`. N-03: this is the sole visibility/display-property
+/// entry point — there is no separate `set_field_visibility` tool; pass
+/// only `visible` in `flags` for a visibility-only change.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "1:1 with FieldDisplay's properties (t255 §3.1)"
+)]
+pub async fn set_field_display(
+    cli: &AelmCli,
+    source: &str,
+    instance: &str,
+    field: &str,
+    visible: Option<bool>,
+    offset: Option<(f64, f64)>,
+    anchor: Option<&str>,
+    v_anchor: Option<&str>,
+    font_size: Option<f64>,
+    font_weight: Option<&str>,
+    rotation: Option<f64>,
+    color: Option<&str>,
+    format: Option<&str>,
+) -> CallToolResult {
+    let mut extra: Vec<String> = Vec::new();
+    match visible {
+        Some(true) => extra.push("--visible".to_string()),
+        Some(false) => extra.push("--hidden".to_string()),
+        None => {}
+    }
+    if let Some((x, y)) = offset {
+        extra.push("--offset".to_string());
+        extra.push(format!("{x},{y}"));
+    }
+    if let Some(a) = anchor {
+        extra.push("--anchor".to_string());
+        extra.push(a.to_string());
+    }
+    if let Some(v) = v_anchor {
+        extra.push("--v-anchor".to_string());
+        extra.push(v.to_string());
+    }
+    if let Some(fs) = font_size {
+        extra.push("--font-size".to_string());
+        extra.push(fs.to_string());
+    }
+    if let Some(fw) = font_weight {
+        extra.push("--font-weight".to_string());
+        extra.push(fw.to_string());
+    }
+    if let Some(r) = rotation {
+        extra.push("--rotation".to_string());
+        extra.push(r.to_string());
+    }
+    if let Some(c) = color {
+        extra.push("--color".to_string());
+        extra.push(c.to_string());
+    }
+    if let Some(f) = format {
+        extra.push("--format".to_string());
+        extra.push(f.to_string());
+    }
+    let extra_refs: Vec<&str> = std::iter::once(instance)
+        .chain(std::iter::once(field))
+        .chain(extra.iter().map(String::as_str))
+        .collect();
+    run_apply_multi(cli, &["fields", "set"], source, &extra_refs).await
+}
+
 /// `apply_add_connection` — add a connection between two pins.
 pub async fn apply_add_connection(
     cli: &AelmCli,
@@ -154,7 +239,7 @@ pub async fn apply_create_group(
 ) -> CallToolResult {
     let mut extra: Vec<&str> = vec![name];
     extra.extend(member_ids.iter().map(String::as_str));
-    run_apply_with_sidecar(cli, "apply-create-group", source, astyle_source, &extra).await
+    run_apply_with_sidecar(cli, &["apply-create-group"], source, astyle_source, &extra).await
 }
 
 /// `apply_ungroup` — remove a named group from `.astyle`. Response envelope
@@ -170,7 +255,14 @@ pub async fn apply_ungroup(
     astyle_source: Option<&str>,
     group_name: &str,
 ) -> CallToolResult {
-    run_apply_with_sidecar(cli, "apply-ungroup", source, astyle_source, &[group_name]).await
+    run_apply_with_sidecar(
+        cli,
+        &["apply-ungroup"],
+        source,
+        astyle_source,
+        &[group_name],
+    )
+    .await
 }
 
 /// `apply_promote_group` — promote a named `.astyle` group to a
@@ -191,7 +283,7 @@ pub async fn apply_promote_group(
 ) -> CallToolResult {
     run_apply_with_sidecar(
         cli,
-        "apply-promote-group",
+        &["apply-promote-group"],
         source,
         astyle_source,
         &[group_name],

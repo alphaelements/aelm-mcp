@@ -63,6 +63,33 @@ pub async fn compile_svg_to_symbol(cli: &AelmCli, svg: &str) -> CallToolResult {
     }
 }
 
+/// `suggest_symbol_pins` — suggest pin placement candidates for SVG artwork
+/// without `<aelm:pin>` elements.
+///
+/// The SVG is written to a temp file and analysed with `aelm lib suggest-pins`;
+/// the JSON report listing vertices and edge midpoints is returned.
+pub async fn suggest_symbol_pins(cli: &AelmCli, svg: &str) -> CallToolResult {
+    let src = match Builder::new().suffix(".svg").tempfile() {
+        Ok(mut f) => {
+            if let Err(e) = f.write_all(svg.as_bytes()).and_then(|()| f.flush()) {
+                return error_result(&CliError::Io(e));
+            }
+            f
+        }
+        Err(e) => return error_result(&CliError::Io(e)),
+    };
+
+    let src_path = src.path().to_string_lossy().into_owned();
+
+    match cli
+        .run_json(&["lib", "suggest-pins", &src_path, "--json"], None)
+        .await
+    {
+        Ok(value) => json_result(&value),
+        Err(e) => error_result(&e),
+    }
+}
+
 /// Read-only catalog search for published part IDs.
 ///
 /// The catalog is supplied explicitly as a local file, so this command never
@@ -133,6 +160,37 @@ pub async fn fetch_libraries(
     }
     if locked {
         args.push("--locked".to_string());
+    }
+    args.push("--json".to_string());
+    run_json_args(cli, args).await
+}
+
+/// Fork an immutable external module into an editable local path library.
+///
+/// This is an explicit filesystem mutation: the CLI performs checksum and
+/// collision validation, stages the dependency closure, then atomically
+/// updates the project file.
+pub async fn fork_module(
+    cli: &AelmCli,
+    module: &str,
+    project: &str,
+    name: &str,
+    output_dir: &str,
+    cache_dir: Option<&str>,
+) -> CallToolResult {
+    let mut args = vec![
+        "lib".to_string(),
+        "fork".to_string(),
+        module.to_string(),
+        "--project".to_string(),
+        project.to_string(),
+        "--name".to_string(),
+        name.to_string(),
+        "--output-dir".to_string(),
+        output_dir.to_string(),
+    ];
+    if let Some(cache_dir) = cache_dir {
+        args.extend(["--cache-dir".to_string(), cache_dir.to_string()]);
     }
     args.push("--json".to_string());
     run_json_args(cli, args).await

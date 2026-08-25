@@ -138,6 +138,7 @@ async fn test_mcp_tools_list() {
         "search_libraries",
         "get_library_info",
         "fetch_libraries",
+        "fork_module",
         "search_modules",
         "get_module",
         "instantiate_module",
@@ -333,6 +334,17 @@ async fn test_mcp_call_get_part_info() {
         .await
         .expect("call_tool get_part_info");
     assert_eq!(result.is_error, Some(false));
+    // `t255` §7.1: `get_part_info` must include a `fields` section (each
+    // field's default display settings) alongside the existing part data.
+    let text = tool_text(&result);
+    let json: serde_json::Value = serde_json::from_str(&text).expect("valid JSON response");
+    let fields = json["data"]["fields"]
+        .as_array()
+        .expect("data.fields array present");
+    assert!(
+        fields.iter().any(|f| f["id"] == "designator"),
+        "fields section must include the designator field; got: {fields:?}"
+    );
     client.cancel().await.expect("cancel");
 }
 
@@ -472,6 +484,34 @@ async fn test_mcp_call_apply_move() {
         .await
         .expect("call_tool apply_move");
     assert_eq!(result.is_error, Some(false));
+    client.cancel().await.expect("cancel");
+}
+
+#[tokio::test]
+async fn test_mcp_call_set_field_display() {
+    let (client, _server) = setup().await;
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("set_field_display").with_arguments(
+                serde_json::json!({
+                    "source": rc_source(),
+                    "instance": "R1",
+                    "field": "type_name",
+                    "props": { "visible": true, "offset": [3.0, 1.0] }
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool set_field_display");
+    assert_eq!(result.is_error, Some(false));
+    let text = tool_text(&result);
+    assert!(
+        text.contains("type_name"),
+        "set_field_display response must echo the updated fields {{}} block: {text}"
+    );
     client.cancel().await.expect("cancel");
 }
 

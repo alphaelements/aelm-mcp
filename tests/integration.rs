@@ -196,6 +196,20 @@ async fn test_search_parts_default_limit() {
 }
 
 #[tokio::test]
+async fn test_search_parts_no_match_surfaces_symbol_reuse_hint() {
+    let r = tools::parts::search_parts(&cli(), "TK15A20D", None).await;
+    assert!(
+        is_success(&r),
+        "search_parts should succeed on zero matches"
+    );
+    let text = result_text(&r);
+    assert!(
+        text.contains("list_symbols"),
+        "MCP response must carry the CLI's zero-match hint through unchanged: {text}"
+    );
+}
+
+#[tokio::test]
 async fn test_get_part_info() {
     let r = tools::parts::get_part_info(&cli(), "Resistor", false).await;
     assert!(is_success(&r), "get_part_info should succeed");
@@ -226,8 +240,26 @@ async fn test_list_symbols_with_category() {
 
 #[tokio::test]
 async fn test_get_symbol_info() {
-    let r = tools::symbols::get_symbol_info(&cli(), "resistor").await;
+    let r = tools::symbols::get_symbol_info(&cli(), "resistor", &[]).await;
     assert!(is_success(&r), "get_symbol_info should succeed");
+}
+
+#[tokio::test]
+async fn test_get_symbol_info_with_params() {
+    let params = vec![("left".to_string(), 2u32), ("right".to_string(), 2u32)];
+    let r = tools::symbols::get_symbol_info(&cli(), "ic", &params).await;
+    assert!(is_success(&r), "get_symbol_info with params should succeed");
+}
+
+#[tokio::test]
+async fn test_suggest_symbol_template() {
+    let pins = vec![
+        "G:gate".to_string(),
+        "D:drain".to_string(),
+        "S:source".to_string(),
+    ];
+    let r = tools::symbols::suggest_symbol_template(&cli(), &pins, Some("transistor_mosfet")).await;
+    assert!(is_success(&r), "suggest_symbol_template should succeed");
 }
 
 // ── examples ───────────────────────────────────────────────────────────────
@@ -2278,6 +2310,25 @@ async fn test_validate_library_invalid_path() {
     assert!(
         r.is_error == Some(true),
         "validate_library should error for missing file"
+    );
+}
+
+#[tokio::test]
+async fn test_fork_module_surfaces_cli_name_guard_without_writing() {
+    let result = tools::library::fork_module(
+        &cli(),
+        "unused",
+        "/nonexistent/project.aproj",
+        "@aelm/not-local",
+        "local/fork",
+        None,
+    )
+    .await;
+    assert_eq!(result.is_error, Some(true));
+    let text = result_text(&result);
+    assert!(
+        text.contains("public catalog scope"),
+        "fork_module should expose the CLI's local-name safety diagnostic: {text}"
     );
 }
 
