@@ -415,7 +415,7 @@ referenceable by name.
 | `offset` | `(dx, dy)` | auto-placed | Grid-unit offset from the symbol origin (symbol-local, follows mirror/rotate) |
 | `anchor` | enum | `middle` | Text anchor — 9-way shorthand (below) or a horizontal-only value (`left`/`middle`/`right`) |
 | `v_anchor` | enum | `middle` | Vertical text anchor override: `top` / `middle` / `baseline` / `bottom` (use together with a horizontal-only `anchor`) |
-| `font_size` | number (mm) | stylesheet default (1.8mm) | Font size |
+| `font_size` | number (mm) | stylesheet default (1.27mm) | Font size |
 | `font_weight` | `normal` \| `bold` | `normal` | Font weight |
 | `rotation` | number (deg) | 0 | Text rotation |
 | `color` | hex color | stylesheet `font_color` | Text color |

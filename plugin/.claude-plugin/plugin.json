@@ -1,7 +1,7 @@
 {
   "name": "aelm-mcp",
   "displayName": "Aelm MCP",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "MCP server for the Aelm circuit-CAD toolchain. Lets an AI parse, render, analyze, and edit text-based electronic circuit diagrams.",
   "author": {
     "name": "AlphaElements",
