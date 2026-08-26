@@ -187,3 +187,31 @@ aelm analyze geometry examples/hierarchy_test.aelm --json --findings-only -m Mai
 - チェックリスト: `.claude/checklists/basic-invariants.md`（各項目の「自動化済み」注記が
   対応する `--check <id>` を明記）
 - ラッパースクリプト: `scripts/verify-visual.sh`（`--geometry` オプション）
+
+## MCP tool-call examples
+
+MCP クライアントから `analyze_geometry` ツールを呼ぶ場合の引数例。`source` は
+`# aelm-version:` ヘッダを含む完全なパース可能ドキュメントでなければならない。
+
+### Example 1: basic report
+
+```json
+{
+  "tool": "analyze_geometry",
+  "arguments": {
+    "source": "# aelm-version: 0.6.0\npart Resistor {\n    pins {\n        a: passive @1\n        b: passive @2\n    }\n    symbol: resistor\n}\nmodule Demo {\n    instances {\n        R1: Resistor place: (0, 0)\n    }\n}\n"
+  }
+}
+```
+
+### Example 2: findings only
+
+```json
+{
+  "tool": "analyze_geometry",
+  "arguments": {
+    "source": "# aelm-version: 0.6.0\npart Resistor {\n    pins {\n        a: passive @1\n        b: passive @2\n    }\n    symbol: resistor\n}\nmodule Demo {\n    instances {\n        R1: Resistor place: (0, 0)\n        R2: Resistor place: (1, 0)\n    }\n    connections {\n        R1.b -> R2.a\n    }\n}\n",
+    "findings_only": true
+  }
+}
+```
