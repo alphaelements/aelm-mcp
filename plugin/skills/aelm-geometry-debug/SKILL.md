@@ -1,257 +1,138 @@
 ---
 name: aelm-geometry-debug
-description: "Use the `analyze_geometry` MCP tool to machine-check Aelm rendering/hit-test invariants (grid alignment, label/text interference, wire interference, bbox consistency, place-centre consistency, hit-test padding, DRC-geometry cross-reference) instead of guessing from an SVG/PNG render. Reach for this when a circuit looks visually broken, labels or text seem to overlap, wires/pins look misaligned to the grid, an instance is hard to click/select, or you need structured Findings (not just a picture) before or after editing an Aelm circuit. Triggers: '干渉', '干渉調査', 'レンダリング検証', 'グリッドずれ', 'グリッド揃ってるか', 'hit-test', 'geometry', 'findings', 'analyze_geometry', 'ジオメトリ解析', '図が崩れている', 'ラベルが重なる', 'ラベルの重なり', '当たり判定', 'クリックできない'."
+description: Use `aelm analyze geometry` to machine-check rendering/interactive invariants in the aelm repo (~/pro/aelm) instead of eyeballing SVG/PNG output. Covers when to run it (pre-confirmation basic-invariants self-check, tester APPROVE-gate zero-Finding check, --raw interference deep-dive), which flags to use, how to read GeometryReport JSON, and how it relates to verify-visual.sh / gate.sh. For aelm repo development agents (aelm-implementer, aelm-adversarial-tester) and human developers only — NOT for the aelm-mcp-side tool-facing skill (separate repo, separate audience, see below).
+version: 1.0.0
 user-invocable: true
 ---
 
-# aelm-geometry-debug — `analyze_geometry` MCP tool usage
+# aelm analyze geometry — Usage Skill
 
-## Who this is for
+## 概要
 
-You are an AI talking to an MCP server (`aelm-mcp`) to design, review, or debug
-Aelm circuits. You have **no shell and no local `aelm` binary** — every
-interaction with Aelm goes through MCP tool calls. This skill teaches you how
-to use the `analyze_geometry` tool call to machine-verify rendering and
-hit-test invariants, instead of eyeballing an SVG/PNG that `render_svg` /
-`render_png` gives you.
+Aelm の描画・当たり判定ジオメトリを **人間が画像を目で見る代わりに構造化 JSON として
+取得し、自動チェック（Findings）にかける** ための CLI サブコマンド
+(`aelm analyze geometry`) の使い方スキル。`.claude/checklists/basic-invariants.md` の
+各項目を手作業で目視確認する代わりに、いつ・どのフラグでこのコマンドを叩くべきかを
+定型化する。
 
-> This skill is **not** the same as the aelm-repo development skill of the
-> same name (`aelm-geometry-debug` under `~/.claude/skills/` in the aelm
-> repository). That one teaches repo developers to run the local `aelm`
-> binary's `analyze geometry` CLI subcommand directly. This one teaches an MCP
-> client to call the `analyze_geometry` **tool**, with JSON arguments, over
-> the MCP protocol. Different audience, different repo, different content —
-> do not conflate the two.
+詳細仕様: `wiki/Specification/BD-Render-Debug.md`（§5 要求機能、§6 データモデル、§12.3
+がこのスキル自身の申し送り元）。
 
-## When to reach for this tool
+**このスキルは aelm 本体リポジトリ（`~/pro/aelm`）専用**。`aelm-mcp` リポ側に別途、
+AI ユーザー（MCP クライアント）向けの同種スキルが新設される予定（BD-Render-Debug
+§12.1）が、それとは **対象読者もリポジトリも別物**。混同・重複させないこと:
 
-`validate` (the `aelm check --stdin --json` wrapper) tells you whether a
-circuit is **electrically/structurally** sound — DRC rule violations,
-unconnected pins, netlist problems. It says nothing about whether the circuit
-**renders and hits-tests correctly** — whether labels overlap, whether pins
-land off-grid, whether a tiny symbol is impossible to click.
+| | このスキル (`aelm-geometry-debug`) | `aelm-mcp` 側スキル（別リポ、未着手） |
+|---|---|---|
+| 対象読者 | このリポの開発エージェント（`aelm-implementer`/`aelm-adversarial-tester`）・人間開発者 | MCP 経由で回路図を書く AI ユーザー |
+| 呼び出し方 | ローカル `aelm` バイナリを直接 CLI 実行 | `aelm-mcp` の新規ツール（`validate` 同様の薄いラップ）経由 |
+| リポジトリ | `~/pro/aelm`（本リポ） | `~/pro/aelm-mcp`（別リポ、本セッション時点で未 checkout） |
 
-Use `analyze_geometry` when:
+## いつ使うか（トリガーフレーズ）
 
-- A rendered circuit (from `render_svg` / `render_png`) looks visually wrong
-  and you want a structured, machine-checked reason instead of guessing from
-  pixels.
-- You suspect two labels, or a label and a wire, are overlapping
-  ("図が崩れている", "ラベルが重なる").
-- You want to confirm pins/wires land on the drafting grid after placing or
-  moving instances.
-- You want to confirm a small symbol will still be clickable (hit-test
-  padding) before shipping a design.
-- You want a zero-findings gate before declaring a circuit "done" — a
-  pass/fail check that doesn't require a human to look at an image.
-- `validate` already passed (no DRC errors) but you still want to check
-  rendering/interactive quality, which `validate` does not cover at all.
+以下のような場面・発言でこのスキルを起動する:
 
-Do **not** use it as a substitute for `validate` — it does not run DRC checks
-itself (see `drc-geometry-crossref` below for how the two relate).
+- 「描画/インタラクティブの変更をユーザーに確認依頼する前に基本不変条件を自分で確認して」
+  「basic-invariants チェックして」「グリッド揃ってるか確認して」
+- 「テスターの APPROVE 判定前に Finding ゼロ件を確認して」「geometry findings 出して」
+- 「このラベルとワイヤが重なってないか調べて」「干渉を詳しく見たい」「座標を生で見たい」
+- `.claude/checklists/basic-invariants.md` の項目を実際にチェックしようとしている場面
+  （同ファイルの「自動化済み」注記が参照する `--check <id>` はこのスキルの範囲）
 
-## The tool call
+### 3つの典型シナリオ
 
-```json
-{
-  "tool": "analyze_geometry",
-  "arguments": {
-    "source": "# aelm-version: 0.6.0\npart Resistor {\n    pins {\n        a: passive @1\n        b: passive @2\n    }\n    symbol: resistor\n}\nmodule Demo {\n    instances {\n        R1: Resistor place: (0, 0)\n    }\n}\n"
-  }
-}
+1. **開発時の pre-confirmation self-check**（CLAUDE.md「Adversarial Verification」の
+   「ユーザー確認前に basic-invariants.md を自分で確認する」ルールに対応）
+   — 描画/インタラクティブ変更後、ユーザーに見せる前に全チェッカーを走らせて
+   Finding が出ないか確認する。
+2. **テスター（`aelm-adversarial-tester`）の APPROVE ゲート** — 4 エージェントパイプライン
+   の最終ゲートとして、対象ファイル群に Finding がゼロ件であることを確認してから
+   APPROVE を出す（`warning` 以上のデフォルト閾値で確認、必要なら `--severity error` で
+   致命的なものだけに絞る）。
+3. **`--raw` での干渉調査 deep-dive** — Finding のメッセージだけでは座標の全体像が
+   掴めない場合、`--raw` で shapes/texts/pins の生ジオメトリを取得して手動で突き合わせる。
+
+## 使い方
+
+### 前提: ビルド
+
+```bash
+source scripts/dev-env.sh
+cargo build -p aelm-cli   # デバッグビルドで十分。release は不要
 ```
 
-The `source` must be a complete, parseable Aelm document — the same text you
-would pass to `parse` / `validate`. In particular it needs the
-`# aelm-version:` header (missing it is `E_VERSION_001`, a hard parse error
-since v0.3.0) and a definition for every `part` the module instantiates. A
-source that fails to parse returns a tool error, not a report.
+バイナリは `$CARGO_TARGET_DIR/debug/aelm`（`dev-env.sh` が `CARGO_TARGET_DIR` を
+per-worktree に設定する）。
 
-### Arguments
+### 基本形
 
-| Argument | Type | Default | Meaning |
-|---|---|---|---|
-| `source` | string | — (required) | Aelm circuit source text. |
-| `raw` | bool | `false` | Include the raw geometry dump (`shapes`/`texts`/`pins`). |
-| `findings_only` | bool | `false` | Return findings only; `interactive_items` becomes `[]`. |
-| `severity` | string | `"warning"` | Minimum severity threshold: `hint` \| `info` \| `warning` \| `error`. |
-| `check` | array of string | (all checkers) | Restrict analysis to specific checker ids. |
-| `module` | string | (first module) | Restrict analysis to one module by name. |
+```bash
+aelm analyze geometry <file.aelm> --json --findings-only
+```
 
-The response is the standard `{ success, data, diagnostics }` envelope. `data`
-is a `GeometryReport`:
+- `--json`: MCP/自動処理向けの `{ success, data, diagnostics }` エンベロープで出力する。
+  人間が読む場合は `--json` を省略すると `Geometry report for <file> — N interactive
+  item(s), M finding(s)` の1行サマリのみが出る（詳細は出ない — 詳細を見るときは必ず
+  `--json` を付ける）。
+- `--findings-only`: レスポンスから `interactive_items` を落として Finding だけの
+  軽量ペイロードにする。Finding 件数を見るだけのシナリオ（1, 2）はこれで十分。
 
-| `data` field | Present | Meaning |
-|---|---|---|
-| `source` | always | Echo of the analyzed source label. |
-| `raw` | only when `raw: true` | `{ shapes, texts, pins }` — the raw drawn/interactive geometry. |
-| `interactive_items` | always | Array; `[]` (empty, not missing) when `findings_only: true`. |
-| `findings` | always | Array of `Finding` — the main payload, see below. |
+### フラグの使い分け
 
-If the source fails to parse, the tool call itself returns an error result
-(`isError: true`) — there is **no** `GeometryReport` envelope to fall back on
-in that case. Treat a tool error the same way you would treat a `parse` /
-`validate` failure: fix the source syntax first.
-
-## Flag-selection guidance
-
-Decide which flags to set based on what you're actually trying to learn:
-
-- **Default (no optional flags)** — the normal choice. Returns both
-  `findings` and `interactive_items`. Use this whenever you just want to know
-  "does this circuit have geometry problems, and what are the elements
-  involved."
-- **`findings_only: true`** — a lean payload for a review gate / CI-style
-  pass-fail check. Use this when you only care about the `findings` array
-  (e.g. "is it empty") and don't need `interactive_items` at all — smaller
-  response, fewer tokens.
-- **`raw: true`** — reserve this for an interference deep-dive, when a
-  `text-interference` or `line-interference` finding's message and bbox
-  aren't enough and you need the full drawn geometry to reason about exact
-  overlaps. **This roughly triples the payload size** (measured:
-  27,972 B -> 91,111 B on a moderately sized example circuit) and burns
-  proportionally more tokens — do not set it by default or "just in case."
-- **`severity`** — defaults to `"warning"`, which hides `info`/`hint`-level
-  findings. Lower it to `"info"` or `"hint"` when you want to see cosmetic or
-  advisory issues too (e.g. a borderline grid deviation that isn't yet a real
-  problem). Raise it to `"error"` for a strict "only show me things that are
-  definitely broken" pass.
-- **`check`** — narrow the run to one or a few checkers when you're chasing
-  one specific class of defect (e.g. only `text-interference` while debugging
-  overlapping labels). Passing an id outside the 7 valid ids below makes the
-  **tool itself return an error** — it is not silently ignored or treated as
-  "no findings."
-- **`module`** — for multi-module sources, `analyze_geometry` only analyzes
-  the **first module** unless you pass `module` explicitly. If your source
-  defines more than one module and you don't specify which one, you are
-  silently only checking the first — always pass `module` explicitly for
-  multi-module sources when you care about a specific one. A `module` name
-  that doesn't exist is always a tool error, never an empty-but-successful
-  report — and for an ordinary name the error lists the modules that do exist,
-  which is the fastest way to recover from a typo.
-
-**Both `severity` and `check` ids are case-sensitive and lowercase.**
-`"Warning"` or `"Grid-Alignment"` are rejected as invalid, even though the
-`severity` field *inside* a returned `Finding` is capitalized (`"Warning"`).
-Send lowercase; read capitalized.
-
-## The 7 valid `check` ids
-
-Exactly these seven ids are valid. Any other string in the `check` array
-causes the tool to return an error (never a silent empty-findings result):
-
-| `check_id` | What it flags |
+| シナリオ | フラグ |
 |---|---|
-| `grid-alignment` | A pin tip whose coordinate is not a multiple of the drafting grid pitch (default 2.54mm). |
-| `text-interference` | Overlapping estimated text bboxes, or a text bbox overlapping another drawn shape — the main check for "labels overlap" / "ラベルが重なる" reports. |
-| `line-interference` | A line-like segment (wire/lead) overlapping a shape or text bbox it does not own. |
-| `bbox-consistency` | The drawn body geometry and the `InteractiveItem.bbox` for the same owner disagree in extent. |
-| `place-centre-consistency` | The centre of the drawn body geometry and the centre of the `InteractiveItem.bbox` for the same owner do not coincide — catches `place:` being interpreted as a corner in one rendering pass and a centre in another. |
-| `hit-test-padding` | An item's hit-test bbox is smaller than the minimum clickable half-extent — the check for "this symbol is too small to click." |
-| `drc-geometry-crossref` | A DRC/parse diagnostic (e.g. unconnected pin) mapped onto the canvas-coordinate `InteractiveItem`(s) whose source span it overlaps — this is how a `validate` DRC finding gets a physical location on the drawing. |
+| pre-confirmation の全項目チェック | `--json --findings-only`（`--check` 省略 = 全チェッカー実行） |
+| テスター APPROVE ゲート（Finding ゼロ件確認） | `--json --findings-only`（必要なら `--severity error` で致命的のみに絞る） |
+| 特定不変条件だけピンポイント確認 | `--check grid-alignment`（カンマ区切りで複数指定可。`.claude/checklists/basic-invariants.md` の「自動化済み」注記が対応する `check_id` を明記している） |
+| 重大度で足切り | `--severity <hint\|info\|warning\|error>`（デフォルト `warning`。`hint` は `info` 未満） |
+| 干渉の生座標を深掘り | `--raw`（`raw.shapes`/`raw.texts`/`raw.pins` が追加される。デフォルトでは省略されるオプトイン項目） |
+| 特定モジュールだけ見たい（階層設計） | `-m <MODULE>`（省略時は最初のモジュール） |
+| stdin からのスニペット確認 | `--stdin` |
 
-## Reading a `Finding`
+**重要**: `--check <id>` を使う場合の `check_id` 一覧は現在 7 種
+（`grid-alignment`, `bbox-consistency`, `place-centre-consistency`, `text-interference`,
+`line-interference`, `hit-test-padding`, `drc-geometry-crossref`）。それぞれが
+`.claude/checklists/basic-invariants.md` の対応項目に「自動化済み」として注記されている
+— 新しいチェッカーが増えたら両方を同期して更新する。
 
-A real `bbox-consistency` finding, verbatim from the tool:
+### 実行例
 
-```json
-{
-  "check_id": "bbox-consistency",
-  "severity": "Info",
-  "confidence": "measured",
-  "message": "InteractiveItem 'R1' bbox is oversized: drawn geometry occupies 0.0% of the bbox",
-  "involved": [
-    { "owner_id": "R1", "bbox": { "min": { "x": -1.9, "y": -1.9 }, "max": { "x": 1.9, "y": 1.9 } } }
-  ]
-}
+```bash
+# 全チェッカーを走らせて Finding 件数だけ見る（シナリオ1・2の基本形）
+aelm analyze geometry examples/hello.aelm --json --findings-only
+
+# grid-alignment だけをピンポイントで確認
+aelm analyze geometry examples/hello.aelm --json --findings-only --check grid-alignment
+
+# 致命的な Finding だけに絞る（テスター APPROVE ゲートの厳格版）
+aelm analyze geometry examples/hello.aelm --json --findings-only --severity error
+
+# 生ジオメトリまで含めて干渉を深掘り
+aelm analyze geometry examples/hello.aelm --json --raw
+
+# 階層設計で特定モジュールだけ
+aelm analyze geometry examples/hierarchy_test.aelm --json --findings-only -m MainBoard
 ```
 
-- `check_id` — which of the 7 checkers produced this finding (table above).
-- `severity` — one of `Hint` < `Info` < `Warning` < `Error` (strict ordering).
-  Note the response spells it **capitalized** (`"Warning"`), while the
-  `severity` *argument* you send must be lowercase (`"warning"`). The argument
-  is a **minimum threshold**: findings below it are omitted from the response
-  entirely, not just hidden.
-- `confidence` — `"measured"` or `"estimated"`, **independent of severity**.
-  `estimated` means a bbox came from a font-size heuristic rather than real
-  font metrics. Every `text-interference` finding is `estimated` by
-  construction (no font-metrics library is wired in). **Do not treat an
-  `estimated` finding as ground truth** — confirm it with `render_svg` before
-  acting. Findings from the other checkers are `measured`, derived from exact
-  drawn geometry, and can be trusted directly.
-- `involved[]` — the elements implicated, each with a `bbox` in canvas mm
-  coordinates. Compare two entries' `bbox` values to see how far they overlap.
+## JSON 出力の読み方（`GeometryReport`）
 
-### `owner_id` is not always an instance name
+`--json` を付けると次の形の `data` が返る（BD-Render-Debug §6）:
 
-This is the single most important thing to get right when acting on a finding.
-`owner_id` means different things per checker, because `RenderCommand` carries
-no owner correlation yet (a documented Phase 2 limitation):
-
-| Checker | `owner_id` you actually get | Can you map it to a source instance? |
-|---|---|---|
-| `bbox-consistency` | instance name — `"R1"` | Yes, directly. |
-| `place-centre-consistency` | instance name — `"R1"` | Yes, directly. |
-| `hit-test-padding` | instance name — `"R1"` | Yes, directly. |
-| `drc-geometry-crossref` | instance name — `"R1"` | Yes, directly. |
-| `grid-alignment` | **empty string** `""` | No. Use the coordinates in `message` / `bbox`. |
-| `text-interference` | primitive descriptor — `"text:Main Board"`, `"shape:rect"` | No. The text content is embedded in the descriptor. |
-| `line-interference` | primitive descriptor — `"shape:line"`, `"text:..."` | No. Use `bbox` to locate it on the canvas. |
-
-So: for the four instance-name checkers, read `owner_id` and edit that
-instance. For `grid-alignment`, the finding names no instance at all — its
-`message` gives the offending pin-tip coordinate (e.g. `pin tip at (-1.2700,
-0.0000) is 1.2700mm off the x-grid (pitch 2.54mm)`), and you locate the
-culprit by matching that coordinate against your `place:` positions. For the
-two interference checkers, `owner_id` describes the *primitive* (a text run, a
-rect, a line), not its owner — use `bbox` to work out where on the canvas the
-collision is.
-
-> A corollary worth internalizing: `text-interference` and `line-interference`
-> currently cannot distinguish "a label drawn inside its own symbol body by
-> design" from "a label colliding with a foreign body." On symbols that draw a
-> filled body (blocks, connectors), they fire on the symbol's own title and
-> pin labels. Expect false positives there and verify with `render_svg`.
-
-## Worked example: a review gate on a two-resistor circuit
-
-Ask for a lean, findings-first payload:
-
-```json
-{
-  "tool": "analyze_geometry",
-  "arguments": {
-    "source": "# aelm-version: 0.6.0\npart Resistor {\n    pins {\n        a: passive @1\n        b: passive @2\n    }\n    symbol: resistor\n}\nmodule Demo {\n    instances {\n        R1: Resistor place: (0, 0)\n        R2: Resistor place: (1, 0)\n    }\n    connections {\n        R1.b -> R2.a\n    }\n}\n",
-    "findings_only": true
-  }
-}
-```
-
-The response (abridged — six findings, two shown):
-
-```json
+```jsonc
 {
   "success": true,
   "data": {
-    "source": "<stdin>",
-    "interactive_items": [],
+    "source": "hello.aelm",
+    "raw": { "shapes": [...], "texts": [...], "pins": [...] },  // --raw 指定時のみ存在
+    "interactive_items": [ /* InteractiveItem[] — --findings-only 指定時は空配列 */ ],
     "findings": [
       {
         "check_id": "grid-alignment",
-        "severity": "Warning",
-        "confidence": "measured",
-        "message": "pin tip at (-1.2700, 0.0000) is 1.2700mm off the x-grid (pitch 2.54mm)",
+        "severity": "Warning",       // Hint|Info|Warning|Error
+        "confidence": "measured",    // 計測値に基づく判定か推定か
+        "message": "pin tip at (36.8300, 0.0000) is 0.3100mm off the x-grid (half-pitch 1.27mm)",
         "involved": [
-          { "owner_id": "", "bbox": { "min": { "x": -1.27, "y": 0.0 }, "max": { "x": -1.27, "y": 0.0 } } }
-        ]
-      },
-      {
-        "check_id": "drc-geometry-crossref",
-        "severity": "Warning",
-        "confidence": "measured",
-        "message": "DRC-E001 diagnostic at line 11 col 9 (\"Unconnected pin: R1.a (Passive)\") maps to ...",
-        "involved": [
-          { "owner_id": "R1", "bbox": { "min": { "x": -1.9, "y": -1.9 }, "max": { "x": 1.9, "y": 1.9 } } }
+          { "owner_id": "R1", "bbox": { "min": {...}, "max": {...} } }
         ]
       }
     ]
@@ -260,37 +141,49 @@ The response (abridged — six findings, two shown):
 }
 ```
 
-How to act on each:
+- **`findings` が空配列 = Finding ゼロ件**。テスター APPROVE ゲートで確認すべきは
+  この配列の長さ（`jq '.data.findings | length'` 等）。t33（2026-07）で
+  `line-interference`/`text-interference`/`drc-geometry-crossref`/`grid-alignment` の
+  誤検知（親子関係の除外漏れ・自己ラベル誤検知・DRC 出力の二重報告・pin tip の
+  half-grid 不許容）を修正済み — 正しい回路なら実際にゼロ件になり、このゲートが
+  機能する（修正前は corpus 全体で 2,950 件の誤検知が「ゼロ件 = APPROVE」を
+  事実上不可能にしていた）。`bbox-consistency` は別タスク(t26)対象で未修正。
+- **注意: 終了コードは Finding の有無を反映しない。** Finding が 100 件あっても
+  正常終了（exit 0）する。ファイル未検出やパースエラーなど、コマンド自体が失敗した
+  場合のみ非ゼロ終了する。「exit code 0 だから Finding もゼロ」と誤読しないこと。
+- `involved[].bbox` が Finding の根拠になった座標。`--raw` の生データと突き合わせて
+  深掘りする際のアンカーになる。
+- `interactive_items` は hit-test/インタラクティブ機能の bbox・capability 一覧
+  （`--findings-only` を付けない場合のみ入る）。
 
-- The `drc-geometry-crossref` finding hands you `owner_id: "R1"` directly. It
-  is telling you `R1.a` is unconnected — an *electrical* defect that `validate`
-  would also report, now pinned to a location on the canvas. Fix the source by
-  connecting the pin.
-- The `grid-alignment` findings have `owner_id: ""`. Read the coordinate out of
-  `message` instead. Here it is unfixable-by-moving: the `resistor` symbol puts
-  its pin tips 1.27mm from the body centre, `place:` accepts only integer
-  coordinates, and the grid pitch is 2.54mm — so a resistor's pin tips can
-  never land on the grid, at any placement. Recognize this class of finding as
-  a property of the symbol, not a mistake in your circuit, and don't burn turns
-  trying to place your way out of it.
+## verify-visual.sh / gate.sh との使い分け
 
-That second point generalizes: **a finding is not automatically an instruction
-to change your source.** Read `message`, decide whether the geometry is
-something your circuit controls, and only then edit.
+3つのツールは役割が違う。混同しない:
 
-## Zero findings is not a clean bill of health — and non-zero is not failure
+| ツール | 何をするか | いつ使うか |
+|---|---|---|
+| **`aelm analyze geometry`**（本スキル） | 構造化ジオメトリ + 自動 Findings を JSON で出す | 座標・干渉・hit-test の**機械的不変条件**をピンポイントで確認したいとき |
+| **`scripts/verify-visual.sh <file> [--geometry]`** | 実パイプラインで PNG/SVG + `pipeline.json` を生成。`--geometry` 併用で `geometry-findings.json` も同時出力 | **視覚的な最終確認**込みで一括検証したいとき（Findings も同時に欲しければ `--geometry` を付ける） |
+| **`scripts/gate.sh [--quick]`** | fmt + clippy + 全 Rust テスト（golden 含む） | コミット前の**コード品質ゲート**。ジオメトリ Finding のチェックはここに含まれない — 別途 `aelm analyze geometry` または `verify-visual.sh --geometry` を実行する必要がある |
 
-Two symmetric traps:
+**実務上の関係**: `verify-visual.sh --geometry` は内部で
+`aelm analyze geometry --findings-only --json` を呼び出しているだけの薄いラッパー
+（`scripts/verify-visual.sh` 参照）。PNG/SVG の目視確認も同時に欲しい場合は
+`verify-visual.sh --geometry` で一括、Finding だけ素早く見たい／`--check`/`--raw`
+などのフラグを個別に使いたい場合は `aelm analyze geometry` を直接叩く。
 
-- `findings: []` at the default `severity: "warning"` means "nothing at
-  `warning` or above." It does **not** mean the circuit is geometrically
-  clean. Lower `severity` to `"info"` or `"hint"` and re-run before treating a
-  circuit as polished. A default-severity pass is a threshold statement, not an
-  absence-of-problems guarantee.
-- Conversely, a realistic circuit is **rarely at zero findings**, even when
-  correct. The two-resistor example above emits six at the default threshold,
-  and none of them means the circuit is wrong. Do not adopt "zero findings" as
-  a completion gate unless you have first confirmed, on a known-good circuit,
-  that zero is actually reachable. Prefer gating on a specific
-  `check_id` + `severity` you care about (e.g. "no `Error`-severity
-  `bbox-consistency` findings") over a blanket empty-array check.
+## やってはいけない
+
+- Finding 件数の確認を怠って「gate.sh が green だったから OK」と判断する
+  （`gate.sh` はジオメトリ Finding を見ない — CLAUDE.md
+  「gate pass だけで done と言うな」の一形態）。
+- 終了コードだけで Finding の有無を判断する（前述のとおり Finding があっても exit 0）。
+- `aelm-mcp` 側のスキル（未着手、別リポ）とこのスキルを混同する・内容を重複させる。
+  本リポで完結する CLI 直接実行の話のみをここに書く。
+
+## 関連
+
+- 仕様: `wiki/Specification/BD-Render-Debug.md`
+- チェックリスト: `.claude/checklists/basic-invariants.md`（各項目の「自動化済み」注記が
+  対応する `--check <id>` を明記）
+- ラッパースクリプト: `scripts/verify-visual.sh`（`--geometry` オプション）

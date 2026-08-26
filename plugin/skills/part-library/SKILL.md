@@ -125,6 +125,86 @@ two different 8-pin dual op-amps), they should both reference the same
 `ic(left: 4, right: 4)` symbol, exactly like `LM358`/`Timer555` do in
 `stdlib/parts/ic.alib`.
 
+#### Quick Reference — Template + Required Parameters
+
+| Template | Required parameters | Notes |
+|---|---|---|
+| `resistor`, `capacitor`, `inductor`, `diode`, `led`, `zener`, `schottky`, `tvs`, `fuse`, `ferrite_bead`, `crystal` | none | Fixed 2-pin shape, no params needed |
+| `transistor_npn`, `transistor_pnp` | none | Fixed 3-pin BJT shape |
+| `transistor_nmos`, `transistor_pmos`, `transistor_nmos_enh`, `transistor_nmos_dep`, `transistor_pmos_enh`, `transistor_pmos_dep` | none | Fixed 3-pin MOSFET shape (enhancement/depletion variants) |
+| `op_amp`, `op_amp_signal`, `op_amp_power` | none | Fixed op-amp shape |
+| `ic(left: N, right: M)` | **both** `left` and `right`, each `>= 1` | Omitting either resolves to no symbol |
+| `connector(count: N)` | `count >= 1` (or `left`/`right`, see below) | See "Connector required parameters" below |
+| `connector(left: N, right: M)` | **both** `left` and `right`, each `>= 1` | Explicit 2-side connector; overrides `count` if both given |
+
+#### Connector required parameters — `count` or `left`/`right` is mandatory
+
+The `connector` template resolves its pin layout in this priority order:
+
+1. If **both** `left` and `right` params are present → explicit 2-side layout.
+2. Else if `count` (or the first positional param) is present → 1-side
+   layout, or 2-side auto-split when `sides: 2` is also given.
+3. Else → **no symbol is produced** (the template resolver returns nothing).
+
+A bare `symbol: connector` with no `count`, no `left`/`right` falls straight
+into case 3. This is **not caught by `aelm check`** — DRC and the parser
+accept the part definition as syntactically valid. The failure only surfaces
+later, when something actually needs the resolved symbol geometry
+(`aelm layout`, `aelm export-png`, `render_svg`/`render_png`), and it
+presents as the confusing, generic error:
+
+```
+Unresolved part reference: instance 'J1' has unknown type_name 'Connector4'
+```
+
+This message looks like a missing/misspelled part reference, not a missing
+symbol parameter — always check the `part {}` definition's `symbol:` line
+first when you see this error and the part clearly exists. Fix by adding the
+missing parameter:
+
+```aelm
+part Connector4 {
+    pins { pin_1: passive @1  pin_2: passive @2
+           pin_3: passive @3  pin_4: passive @4 }
+    symbol: connector(count: 4)   // was: symbol: connector  (missing count)
+    footprints { default: "Header_1x04" }
+}
+```
+
+Always call `validate_library` **and** a `layout`/`render_svg` check (not
+`validate_library` alone) after adding a new part with a parametric template
+(`ic`, `connector`) — parameter-completeness bugs like this one do not show
+up until the symbol is actually resolved for geometry.
+
+### メタデータを使ったテンプレート絞り込み (t240)
+
+上の表で当たりを付けたら、実際に使う前に構造化メタデータで裏取りする。
+すべてのシンボルテンプレート（組み込み・カスタム問わず）は `symbol_kind` /
+`pin_roles` / `pin_count` / `params_schema` / `description` を持つ:
+
+1. **候補を広く見る** — `aelm symbols list --json`（MCP: `list_symbols`）で
+   一覧を取得し、`symbol_kind`（例: `transistor_mosfet_n_enhancement`）と
+   `pin_count`（`{"fixed": N}` / `{"parametric": {"min","max"}}`）、
+   `description` で目的の部品形状に近いものを絞り込む。
+2. **ピン構成から逆引きする** — 部品のピン一覧（名前 + グラフィカルロール）
+   が分かっているなら、新規カスタムシンボルを書く**前に**
+   `aelm symbols suggest --pins NAME:ROLE,... [--kind-hint <hint>] --json`
+   （MCP: `suggest_symbol_template`）を実行する。`role` は `PinRole` の
+   snake_case 表記（`gate`, `drain`, `source`, `anode`, `cathode`,
+   `passive_terminal`, `positional`, ...）。`candidates: [{template, score,
+   reason}]` がスコア降順で返るので、スコアが高い候補があれば新規シンボルを
+   作らずそれを再利用する。
+3. **パラメトリックテンプレートの実ピンを確認する** — `ic`/`connector` の
+   ようなパラメトリックテンプレートは、実際のパラメータを渡さないとピン
+   リストが確定しない。`aelm symbols info <name> --params K=V ... --json`
+   （MCP: `get_symbol_info` の `params` 引数）で、そのパラメータの組み合わせ
+   が生成する実際のピン一覧・座標を事前に確認してから `part {}` に
+   `symbol: ic(left: 4, right: 4)` のように書く。
+
+候補が見つからない場合のみ、次の「Custom SVG Symbols」またはカスタム
+`symbol {}` ブロック（`metadata { kind: ... description: "..." }` +
+ピンの `{ role: ... }` 注釈で同様のメタデータを付与できる）に進む。
+
 ## Step 3: Validate
 
 ```

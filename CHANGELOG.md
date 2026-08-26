@@ -3,6 +3,65 @@
 Format: [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.2] - 2026-08-26
+
+### Added
+
+- **Claude Code plugin skills (t284).** 7 new skills bundled in `plugin/skills/`:
+  `circuit-layout`, `style-control`, `drc-fix`, `project-setup`,
+  `block-diagram`, `annotation`, `bom-netlist`. 3 existing skills updated:
+  `circuit-design` (sub-skill delegation), `part-library` (symbol-template QR
+  + connector required params), `aelm-geometry-debug` (editorial refresh).
+- `cli-mcp-parity.md`: document `aelm fields preview-drag` as intentional
+  CLI-only gap.
+
+## [0.7.1] - 2026-08-25
+
+### Added
+
+- **Instance field display system (`set_field_display` tool, t255.4).** New MCP
+  tool to control per-instance field visibility and positioning. `get_part_info`
+  now includes available fields metadata. DSL reference updated with `fields {}`
+  block documentation.
+- **`suggest_symbol_pins` tool.** Suggest pin placement for SVG-imported symbols.
+  Symbol sharing best-practices documented.
+- **`suggest_symbol_template` tool (t240).** `get_symbol_info` extended with
+  template parameters. Metadata DSL (`meta {}` / `overrides {}`) documented.
+- **`fork_module` tool (t193).** Expose local module fork workflow via MCP.
+- **Public library module tools (t153).** `search_modules`, `get_module`,
+  `instantiate_module`, `fetch_libraries` exposed through MCP.
+- **Group editing tools.** `apply_create_group`, `apply_ungroup` (t74.8),
+  `apply_promote_group` (t74.11).
+- **CLI/MCP capability-parity matrix (t77.7).** `scripts/check-cli-mcp-parity.sh`
+  doc-drift gate added.
+
+### Changed
+
+- DSL reference: `router_profile` section, `routing {}` net sub-blocks and
+  `DRC-E010`, `label_group` locality gates, qualified block-local nets,
+  `pcb:` attribute and PCB-scope DRC codes, `unfold:` keyword, module-level
+  `pcb: default`, `meta {}` / `overrides {}` blocks.
+- `sequential_astar` renamed from `legacy_sequential_astar` in DSL reference.
+- `wavefront_negotiated` router profile removed from DSL reference (t185).
+
+### Fixed
+
+- `extract_bom` now surfaces `mpn`, `manufacturer`, `datasheet` fields (t40.4).
+- Block-instance net taps: recurse into `block_instances` and resolve
+  auto-bind-only pins (t73.5).
+- `suggest_placement` decoupling cluster: add `shape: none` wrapper suggestion
+  (t65), electrical rail-bank suggestion.
+
+### Documentation
+
+- DRC rules synced: DRC-E007–E010, DRC-W003/W007/W103/W106/W110/W111.
+- Block diagram: `block(shape: ...)` vocabulary, `shape: none` frameless variant,
+  Connector27Dio enumeration.
+- Block-local net tap / via coordinate frame documented (t73.5).
+- `.astyle groups {}` and `E_GROUP_001`/`I_GROUP_001` documented.
+- Package workflow parity gaps documented.
+- `font_size` default corrected to 1.27mm (t265).
+
 ## [0.7.0] - 2026-07-27
 
 ### Added

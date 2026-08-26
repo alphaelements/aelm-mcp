@@ -67,50 +67,8 @@ This returns the exact pin names (`pin_1`, `pin_2`, etc.) and their types.
 
 ### Step 3: Custom Parts (if needed)
 
-If no stdlib part fits, create a `.alib` file:
-
-```aelm
-# aelm-version: 0.6.0
-library {
-    name: "project-parts"
-    version: "0.1.0"
-    license: "MIT"
-    authors: ["Author"]
-    aelm_version: ">=0.6.0"
-}
-
-part W25Q128 {
-    pins {
-        cs: input @1
-        do_io1: passive @2
-        gnd: ground @3
-        di_io0: passive @4
-        clk: input @5
-        vcc: power @6
-    }
-    symbol: ic(left: 3, right: 3)
-    footprints { default: "SOIC-8" }
-    metadata {
-        description: "SPI/QSPI NOR flash"
-        categories: ["ic", "memory", "flash"]
-    }
-}
-```
-
-Register in `.aproj`:
-
-```
-project {
-    name: "my-project"
-    libraries {
-        custom: { path: "./parts" }
-    }
-}
-```
-
-Or set `AELM_LIBRARY_PATH` for global access.
-
-Validate: `validate_library(path: "parts/project-parts.alib")`
+If no stdlib part fits, see the `/part-library` skill for creating custom
+`.alib` files.
 
 ### Step 4: Scaffold the Circuit
 
@@ -162,68 +120,15 @@ Use pin aliasing for:
 
 ### Step 6: Placement
 
-Place the anchor component at an absolute position, then place others
-relative to pins:
-
-```aelm
-instances {
-    U1: RP2350A place: (40, 40)
-    C1: Capacitor(value: 100n) place: (16, 28)    // absolute, near IOVDD
-    R1: Resistor(value: 330) place: U1.gp25(8, 0) // pin-relative
-}
-```
-
-#### Spacing Guidelines
-
-| Component | Typical Spacing |
-|---|---|
-| 2-terminal passive (R, C, L) | 4–6 grid units between instances |
-| Small IC (4–8 pins) | 8–12 grid units from neighbors |
-| Medium IC (14–28 pins) | 12–18 grid units from neighbors |
-| Large IC (40–60+ pins) | 20–30 grid units from neighbors |
-| Net tap (power/GND flags) | 3–4 grid units from the cap/pin they connect to |
-| Decoupling caps | Place near the power pin they serve, 4–6 units away |
-
-**Routing failure** usually means components are too close. If `render_svg`
-or `render_png` returns a routing error, increase spacing by 4–6 grid units
-and retry.
+For placement strategy, spacing guidelines, and pin-relative placement, see
+the `/circuit-layout` skill.
 
 Use `suggest_placement` to find instances that lack `place:` hints.
 
 ### Step 7: Wiring
 
-Group connections by function:
-
-```aelm
-connections {
-    // ── Power ────────────────────────
-    V_3V3.pin -> C1.p1
-    C1.p2 -> G1.pin
-    C1.p1 -> U1.iovdd_1
-
-    // ── Signal ───────────────────────
-    U1.gp25 -> R_LED.p1
-    R_LED.p2 -> LED1.a
-    LED1.k -> G_LED.pin
-}
-```
-
-For net taps (power/ground), create `nets {}` and use `net <NetName>` instances:
-
-```aelm
-nets {
-    VCC_3V3: power  { symbol: power_flag }
-    GND: ground     { symbol: gnd_flag }
-}
-instances {
-    V1: net VCC_3V3  place: (10, 4)
-    G1: net GND      place: (10, 12)
-}
-connections {
-    V1.pin -> C1.p1
-    C1.p2 -> G1.pin
-}
-```
+For connection grouping, `nets {}` declarations, and net-tap wiring patterns
+(power/ground taps, label-only signal nets), see the `/circuit-layout` skill.
 
 ### Step 8: Validation (DRC)
 
@@ -231,18 +136,8 @@ connections {
 validate(source: "<full .aelm source>")
 ```
 
-Fix issues iteratively:
-- **DRC-E001** (unconnected pin): Wire it or mark `nc:` on the instance
-- **DRC-E002** (supply pin not on supply net): Connect to a `nets {}` net
-- **DRC-E003** (output-to-output): Check for short circuits
-- **DRC-W004** (floating input): Add pull-up/pull-down or mark `nc:`
-
-Mark intentionally unconnected pins:
-
-```aelm
-U1: RP2350A place: (40, 40) nc: [gp0, gp1, gp2, qspi_sd0, qspi_sd1]
-U1: RP2350A place: (40, 40) nc: all   // suppress ALL unconnected warnings
-```
+For DRC error resolution (code → cause → fix procedures, `nc:` usage, supply
+pin model), see the `/drc-fix` skill.
 
 ### Step 9: Geometry Check
 
