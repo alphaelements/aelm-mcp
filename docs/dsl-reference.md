@@ -280,6 +280,61 @@ Selects which router backend algorithm routes this project's nets.
   `routing.router_telemetry` field, so a caller can confirm which backend
   produced a given result.
 
+### Routing Partial-Failure Behavior (t286)
+
+Routing can fail for individual nets (e.g. two components placed too close
+together for the router to find a clear path) without failing the whole
+render. This applies to `render_svg`/`render_png` and to the equivalent CLI
+paths (`aelm pipeline --stages render`, `aelm render`, `aelm export-svg`,
+`aelm layout`).
+
+- **Only the failing nets are affected — everything else still renders.**
+  A module with 50 nets where 1 net cannot be routed still produces a
+  complete drawing: the 49 successfully-routed nets render normally, and
+  the 1 failing net is drawn as a **dashed red line** directly between its
+  two endpoints (`stroke="rgb(255,68,68)"`,
+  `stroke-dasharray="1,0.6"` in the emitted SVG) instead of being silently
+  dropped or replaced with a routed wire. This is a straight-line
+  best-effort visual placeholder, not a routed path — it exists so a
+  failure is never invisible in the rendered image.
+- **The JSON envelope reports `success: false` with an `E-RTE-001`
+  diagnostic per failing net**, e.g.:
+  ```json
+  {
+    "success": false,
+    "data": { "render": { "format": "svg", "image_base64": "...", "width_px": ..., "height_px": ... } },
+    "diagnostics": [
+      {
+        "code": "E-RTE-001",
+        "severity": "error",
+        "message": "routing failed: failed to route net 'net_U1_p2_C7_p1' between U1 and C7 (congestion: 0%); hint: ..."
+      }
+    ]
+  }
+  ```
+  Despite `success: false`, `data.render.image_base64` is still populated
+  with the full image (including the dashed-red-line highlight described
+  above) — a partial routing failure never suppresses the render output.
+  `aelm pipeline --stages render ... --json` (and the CLI subcommands that
+  wrap it) exit with a non-zero status in this case, but still write the
+  complete JSON envelope to stdout before exiting.
+- **`render_svg`/`render_png` currently surface only the image, not the
+  `E-RTE-001` diagnostic text.** The MCP layer's `AelmCli::run_json` helper
+  recovers the JSON envelope from stdout even when the underlying CLI
+  process exits non-zero (it treats a non-empty stdout on a non-zero exit
+  as data to parse, not a hard error) — so a partial routing failure never
+  surfaces to an AI agent as an opaque `isError` MCP result. However, as of
+  this writing `render_svg`/`render_png` extract only
+  `data.render.image_base64` from that recovered envelope and return it as
+  ordinary image content; they do not forward `success` or `diagnostics`
+  to the caller. An AI agent using `render_svg` can still detect a partial
+  failure by reading the returned SVG's own markup (the `Content::text`
+  copy of the SVG) for a `stroke-dasharray`/`rgb(255,68,68)` segment, but
+  it will not see the `E-RTE-001` message itself unless it separately runs
+  `render` via a diagnostics-forwarding path (e.g. `analyze_geometry`, or a
+  CLI call outside MCP). Forwarding `diagnostics` through `render_svg`/
+  `render_png` explicitly is tracked as a follow-up, not yet implemented.
+
 ### use Statements (Imports)
 
 ```aelm
