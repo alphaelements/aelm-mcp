@@ -39,6 +39,31 @@ pub fn error_result(err: &CliError) -> CallToolResult {
     CallToolResult::error(vec![Content::text(err.user_message())])
 }
 
+/// When a pipeline envelope reports `success: false` (e.g. a per-net routing
+/// failure, t286), format its `diagnostics` array as human-readable text so
+/// an MCP caller sees the same `E-RTE-001` messages the CLI reports. Shared by
+/// `render.rs` (`render_svg`/`render_png`, t294) and `advanced.rs`
+/// (`render_batch`/`preview_style`, t296) since both go through the same
+/// `pipeline --stages render` JSON envelope.
+pub fn diagnostics_text(env: &Value) -> Option<String> {
+    let success = env.get("success").and_then(Value::as_bool).unwrap_or(true);
+    if success {
+        return None;
+    }
+    let diagnostics = env.get("diagnostics").and_then(Value::as_array)?;
+    if diagnostics.is_empty() {
+        return None;
+    }
+    let mut lines = vec!["render reported diagnostics (success: false):".to_string()];
+    for d in diagnostics {
+        let code = d.get("code").and_then(Value::as_str).unwrap_or("?");
+        let severity = d.get("severity").and_then(Value::as_str).unwrap_or("?");
+        let message = d.get("message").and_then(Value::as_str).unwrap_or("");
+        lines.push(format!("- [{severity}] {code}: {message}"));
+    }
+    Some(lines.join("\n"))
+}
+
 /// Build an SVG tool result: the raw SVG as text (so the model can read/edit it)
 /// plus an inline image content for clients that render it.
 pub fn svg_result(svg: &str) -> CallToolResult {

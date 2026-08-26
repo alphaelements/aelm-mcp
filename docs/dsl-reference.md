@@ -337,11 +337,15 @@ paths (`aelm pipeline --stages render`, `aelm render`, `aelm export-svg`,
   `Content::text` copy of the SVG) for a `stroke-dasharray`/`rgb(255,68,68)`
   segment, but no longer needs to — the `E-RTE-001` message itself is now
   directly present in the tool result. `render_batch`/`preview_style` share
-  the same underlying `pipeline --stages render` call but do not yet
-  forward `success`/`diagnostics` (their own `render_one` helper in
-  `src/tools/advanced.rs` discards the envelope down to a bare
-  `Result<String, String>`) — this is a separate, smaller gap not covered
-  by t294.
+  the same underlying `pipeline --stages render` call and, as of t296,
+  forward `success`/`diagnostics` the same way: their shared `render_one`
+  helper in `src/tools/advanced.rs` now returns the envelope's diagnostics
+  text alongside the SVG (instead of discarding it down to a bare
+  `Result<String, String>`). `render_batch` appends one `circuit {i}: ...`
+  diagnostics block per affected item in the batch; `preview_style` appends
+  a `baseline (<theme>): ...` / `variant (<theme>): ...` block per affected
+  variant. Both keep `isError: false` for a partial routing failure, same
+  as `render_svg`/`render_png`.
 
 ### use Statements (Imports)
 

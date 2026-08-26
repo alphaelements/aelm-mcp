@@ -10,7 +10,7 @@ use crate::cli_runner::AelmCli;
 
 use super::decoupling_cluster::{detect_decoupling_clusters, ClusterParams};
 use super::docs;
-use super::{error_result, json_result, svg_result};
+use super::{diagnostics_text, error_result, json_result, svg_result};
 
 // ── parse helpers ───────────────────────────────────────────────────────────
 
@@ -102,9 +102,18 @@ pub async fn diff_circuits(cli: &AelmCli, before: &str, after: &str) -> CallTool
 
 // ── render_batch ────────────────────────────────────────────────────────────
 
-/// Render one circuit to SVG via the pipeline, returning the raw XML or an error
-/// string.
-async fn render_one(cli: &AelmCli, source: &str) -> Result<String, String> {
+/// A single successful render: the SVG XML plus an optional diagnostics text
+/// block when the envelope reported `success: false` (e.g. a partial routing
+/// failure, t286) alongside a still-complete image (t296, mirrors t294's
+/// `render_svg`/`render_png` forwarding).
+struct RenderedSvg {
+    svg: String,
+    diagnostics: Option<String>,
+}
+
+/// Render one circuit to SVG via the pipeline, returning the raw XML (plus any
+/// `success: false` diagnostics text) or an error string.
+async fn render_one(cli: &AelmCli, source: &str) -> Result<RenderedSvg, String> {
     let args = [
         "pipeline",
         "--stdin",
@@ -115,13 +124,19 @@ async fn render_one(cli: &AelmCli, source: &str) -> Result<String, String> {
         "--json",
     ];
     match cli.run_json(&args, Some(source)).await {
-        Ok(env) => env
-            .get("data")
-            .and_then(|d| d.get("render"))
-            .and_then(|r| r.get("image_base64"))
-            .and_then(Value::as_str)
-            .map(ToString::to_string)
-            .ok_or_else(|| "no image produced".to_string()),
+        Ok(env) => {
+            let svg = env
+                .get("data")
+                .and_then(|d| d.get("render"))
+                .and_then(|r| r.get("image_base64"))
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+                .ok_or_else(|| "no image produced".to_string())?;
+            Ok(RenderedSvg {
+                diagnostics: diagnostics_text(&env),
+                svg,
+            })
+        }
         Err(e) => Err(e.user_message()),
     }
 }
@@ -141,12 +156,15 @@ pub async fn render_batch(cli: &AelmCli, sources: &[String]) -> CallToolResult {
     let mut any_error = false;
     for (i, r) in results.into_iter().enumerate() {
         match r {
-            Ok(svg) => {
+            Ok(rendered) => {
                 content.push(Content::text(format!("circuit {i}: rendered")));
                 content.push(Content::image(
-                    super::base64_encode(svg.as_bytes()),
+                    super::base64_encode(rendered.svg.as_bytes()),
                     "image/svg+xml",
                 ));
+                if let Some(diagnostics) = rendered.diagnostics {
+                    content.push(Content::text(format!("circuit {i}: {diagnostics}")));
+                }
             }
             Err(e) => {
                 any_error = true;
@@ -203,20 +221,49 @@ pub async fn preview_style(cli: &AelmCli, source: &str, theme: Option<&str>) -> 
             .and_then(|d| d.get("render"))
             .and_then(|r| r.get("image_base64"))
             .and_then(Value::as_str)
-            .map(ToString::to_string),
+            .map(|svg| RenderedSvg {
+                svg: svg.to_string(),
+                diagnostics: diagnostics_text(&env),
+            }),
         Err(_) => None,
     };
 
     match (baseline, styled) {
-        (Ok(base), Some(alt)) => CallToolResult::success(vec![
-            Content::text(format!("baseline ({theme})")),
-            Content::image(super::base64_encode(base.as_bytes()), "image/svg+xml"),
-            Content::text(format!("variant ({styled_theme})")),
-            Content::image(super::base64_encode(alt.as_bytes()), "image/svg+xml"),
-        ]),
-        (Ok(base), None) => svg_result(&base),
+        (Ok(base), Some(alt)) => {
+            let mut content = vec![
+                Content::text(format!("baseline ({theme})")),
+                Content::image(super::base64_encode(base.svg.as_bytes()), "image/svg+xml"),
+            ];
+            if let Some(diagnostics) = base.diagnostics {
+                content.push(Content::text(format!("baseline ({theme}): {diagnostics}")));
+            }
+            content.push(Content::text(format!("variant ({styled_theme})")));
+            content.push(Content::image(
+                super::base64_encode(alt.svg.as_bytes()),
+                "image/svg+xml",
+            ));
+            if let Some(diagnostics) = alt.diagnostics {
+                content.push(Content::text(format!(
+                    "variant ({styled_theme}): {diagnostics}"
+                )));
+            }
+            CallToolResult::success(content)
+        }
+        (Ok(base), None) => append_diagnostics_text(svg_result(&base.svg), base.diagnostics),
         (Err(e), _) => CallToolResult::error(vec![Content::text(e)]),
     }
+}
+
+/// Append a diagnostics text block to a result if present, mirroring
+/// `render.rs`'s `append_diagnostics` for the single-envelope (non-batch) case.
+fn append_diagnostics_text(
+    mut result: CallToolResult,
+    diagnostics: Option<String>,
+) -> CallToolResult {
+    if let Some(text) = diagnostics {
+        result.content.push(Content::text(text));
+    }
+    result
 }
 
 // ── suggest_placement ───────────────────────────────────────────────────────
@@ -522,5 +569,24 @@ mod tests {
         let r = suggest_circuit_pattern("zzzznonexistentqueryzzz");
         // Falls back to a structured "no match" payload (still success).
         assert_eq!(r.is_error, Some(false));
+    }
+
+    #[test]
+    fn test_append_diagnostics_text_adds_content_when_present() {
+        let base = svg_result("<svg></svg>");
+        let before_len = base.content.len();
+        let appended = append_diagnostics_text(base, Some("some diagnostic".to_string()));
+        assert_eq!(appended.content.len(), before_len + 1);
+        assert_eq!(appended.is_error, Some(false));
+        let last = appended.content.last().unwrap().raw.as_text().unwrap();
+        assert!(last.text.contains("some diagnostic"));
+    }
+
+    #[test]
+    fn test_append_diagnostics_text_no_change_when_none() {
+        let base = svg_result("<svg></svg>");
+        let before_len = base.content.len();
+        let appended = append_diagnostics_text(base, None);
+        assert_eq!(appended.content.len(), before_len);
     }
 }

@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::cli_runner::AelmCli;
 
-use super::{error_result, svg_result};
+use super::{diagnostics_text, error_result, svg_result};
 
 /// Map a caller-supplied theme to the CLI's `--theme` value, defaulting to light.
 fn theme_arg(theme: Option<&str>) -> &str {
@@ -23,31 +23,6 @@ fn theme_arg(theme: Option<&str>) -> &str {
 /// Extract `data.render.image_base64` from a pipeline JSON envelope.
 fn render_field<'a>(env: &'a Value, key: &str) -> Option<&'a str> {
     env.get("data")?.get("render")?.get(key)?.as_str()
-}
-
-/// When a pipeline envelope reports `success: false` (e.g. a per-net routing
-/// failure, t286), format its `diagnostics` array as human-readable text so
-/// an MCP caller sees the same `E-RTE-001` messages the CLI reports — the
-/// image itself is still returned alongside this (routing partial-failure
-/// does not suppress the render), so this never replaces the image content,
-/// only supplements it.
-fn diagnostics_text(env: &Value) -> Option<String> {
-    let success = env.get("success").and_then(Value::as_bool).unwrap_or(true);
-    if success {
-        return None;
-    }
-    let diagnostics = env.get("diagnostics").and_then(Value::as_array)?;
-    if diagnostics.is_empty() {
-        return None;
-    }
-    let mut lines = vec!["render reported diagnostics (success: false):".to_string()];
-    for d in diagnostics {
-        let code = d.get("code").and_then(Value::as_str).unwrap_or("?");
-        let severity = d.get("severity").and_then(Value::as_str).unwrap_or("?");
-        let message = d.get("message").and_then(Value::as_str).unwrap_or("");
-        lines.push(format!("- [{severity}] {code}: {message}"));
-    }
-    Some(lines.join("\n"))
 }
 
 /// Append a diagnostics text block to an existing successful result, if the

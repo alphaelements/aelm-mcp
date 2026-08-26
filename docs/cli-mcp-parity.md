@@ -109,11 +109,18 @@ highlight, but the diagnostics text block is now the direct, MCP-level
 parity path with the CLI's `success`/`diagnostics` fields for this failure
 mode. `render_symbol` is unaffected (single-symbol render via
 `aelm symbols render`, no routing stage). `render_batch`/`preview_style`
-go through the same JSON-envelope pipeline call but were intentionally left
-out of this pass — they discard the envelope's `success`/`diagnostics`
-fields in their own `render_one` helper (`src/tools/advanced.rs`), a
-separate, smaller-scope forwarding gap tracked as a follow-up rather than
-folded into t294.
+go through the same JSON-envelope pipeline call and, as of t296, forward
+`success`/`diagnostics` the same way: their shared `render_one` helper
+(`src/tools/advanced.rs`) now returns the envelope's diagnostics text
+alongside the SVG instead of discarding it. `render_batch` appends a
+`circuit {i}: <diagnostics text>` block per affected item (each item is
+rendered/reported independently — one circuit's routing failure does not
+affect the others' output), and `preview_style` appends a
+`baseline (<theme>): <diagnostics text>` / `variant (<theme>): <diagnostics
+text>` block per affected variant. `CallToolResult.isError` stays `false`
+in both cases — same rationale as `render_svg`/`render_png`, a partial
+routing failure is a warning inside a still-successful render, not a
+tool-call failure.
 
 ## §2 MCP-only capabilities (no CLI equivalent — intentional, not a gap)
 
