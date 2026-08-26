@@ -318,22 +318,30 @@ paths (`aelm pipeline --stages render`, `aelm render`, `aelm export-svg`,
   `aelm pipeline --stages render ... --json` (and the CLI subcommands that
   wrap it) exit with a non-zero status in this case, but still write the
   complete JSON envelope to stdout before exiting.
-- **`render_svg`/`render_png` currently surface only the image, not the
-  `E-RTE-001` diagnostic text.** The MCP layer's `AelmCli::run_json` helper
-  recovers the JSON envelope from stdout even when the underlying CLI
-  process exits non-zero (it treats a non-empty stdout on a non-zero exit
-  as data to parse, not a hard error) — so a partial routing failure never
-  surfaces to an AI agent as an opaque `isError` MCP result. However, as of
-  this writing `render_svg`/`render_png` extract only
+- **`render_svg`/`render_png` forward the `E-RTE-001` diagnostic text
+  (t294).** The MCP layer's `AelmCli::run_json` helper recovers the JSON
+  envelope from stdout even when the underlying CLI process exits non-zero
+  (it treats a non-empty stdout on a non-zero exit as data to parse, not a
+  hard error) — so a partial routing failure never surfaces to an AI agent
+  as an opaque `isError` MCP result. `render_svg`/`render_png` extract
   `data.render.image_base64` from that recovered envelope and return it as
-  ordinary image content; they do not forward `success` or `diagnostics`
-  to the caller. An AI agent using `render_svg` can still detect a partial
-  failure by reading the returned SVG's own markup (the `Content::text`
-  copy of the SVG) for a `stroke-dasharray`/`rgb(255,68,68)` segment, but
-  it will not see the `E-RTE-001` message itself unless it separately runs
-  `render` via a diagnostics-forwarding path (e.g. `analyze_geometry`, or a
-  CLI call outside MCP). Forwarding `diagnostics` through `render_svg`/
-  `render_png` explicitly is tracked as a follow-up, not yet implemented.
+  image content as before; in addition, when the envelope reports
+  `success: false` with a non-empty `diagnostics` array, they append one
+  extra `Content::text` block after the image listing each diagnostic's
+  code/severity/message (e.g. the `E-RTE-001` message naming the failed
+  net's endpoints). `CallToolResult.isError` stays `false` in this case —
+  the tool call itself succeeded and the image is still returned; the
+  diagnostics text is a warning surfaced inside a successful result, not a
+  tool-call failure. An AI agent using `render_svg` can also still detect a
+  partial failure by reading the returned SVG's own markup (the
+  `Content::text` copy of the SVG) for a `stroke-dasharray`/`rgb(255,68,68)`
+  segment, but no longer needs to — the `E-RTE-001` message itself is now
+  directly present in the tool result. `render_batch`/`preview_style` share
+  the same underlying `pipeline --stages render` call but do not yet
+  forward `success`/`diagnostics` (their own `render_one` helper in
+  `src/tools/advanced.rs` discards the envelope down to a bare
+  `Result<String, String>`) — this is a separate, smaller gap not covered
+  by t294.
 
 ### use Statements (Imports)
 

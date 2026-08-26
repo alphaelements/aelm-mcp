@@ -86,7 +86,7 @@ which is what must be compared against the CLI's exit-code-derived
 | `lib suggest-pins` | `suggest_symbol_pins` | SVG pin candidate suggestion; returns vertices and edge midpoints with recommended directions |
 | `fields set` | `set_field_display` | `t255` §6.1/§7.2 — sets `visible`/`offset`/`anchor`/... on one instance's `fields {}` entry (reverse-sync); N-03: sole entry point, no separate visibility-only tool |
 
-**Note on `render_svg`/`render_png` and partial routing failure (t286)**:
+**Note on `render_svg`/`render_png` and partial routing failure (t286, t294)**:
 both wrap `aelm pipeline --stages render`, which can return a non-zero exit
 status while still writing a complete JSON envelope to stdout — this
 happens when routing fails for one or more individual nets but not the
@@ -94,15 +94,26 @@ whole render (see `docs/dsl-reference.md`'s "Routing Partial-Failure
 Behavior (t286)" section for the full envelope shape and the dashed-red-line
 rendering convention). `AelmCli::run_json` recovers this envelope from
 stdout even on a non-zero exit, so the MCP call itself never surfaces as a
-transport-level `isError` in this case. However, `render_svg`/`render_png`
-today extract only `data.render.image_base64` from the recovered envelope
-and return it as image content — the envelope's `success: false` and its
-`E-RTE-001` diagnostics are **not** forwarded to the MCP caller. A caller
-can still infer partial failure by inspecting the returned SVG's own
-markup (`render_svg`'s `Content::text` copy) for the
-`stroke="rgb(255,68,68)"` / `stroke-dasharray` highlight, but there is
-currently no MCP-level parity with the CLI's `success`/`diagnostics`
-fields for this specific failure mode.
+transport-level `isError` in this case. As of t294, `render_svg`/`render_png`
+inspect the recovered envelope's `success`/`diagnostics` fields: when
+`success: false` and `diagnostics` is non-empty, they append one extra
+`Content::text` block (after the existing image content) listing each
+diagnostic's code/severity/message — e.g. the `E-RTE-001` routing failure
+message naming the unrouted net's endpoints. `CallToolResult.isError` stays
+`false` in this case (the tool call itself succeeded and the image is still
+returned; a partial routing failure is a warning inside a successful
+result, not a tool-call failure). A caller can also still infer partial
+failure by inspecting the returned SVG's own markup (`render_svg`'s
+`Content::text` copy) for the `stroke="rgb(255,68,68)"` / `stroke-dasharray`
+highlight, but the diagnostics text block is now the direct, MCP-level
+parity path with the CLI's `success`/`diagnostics` fields for this failure
+mode. `render_symbol` is unaffected (single-symbol render via
+`aelm symbols render`, no routing stage). `render_batch`/`preview_style`
+go through the same JSON-envelope pipeline call but were intentionally left
+out of this pass — they discard the envelope's `success`/`diagnostics`
+fields in their own `render_one` helper (`src/tools/advanced.rs`), a
+separate, smaller-scope forwarding gap tracked as a follow-up rather than
+folded into t294.
 
 ## §2 MCP-only capabilities (no CLI equivalent — intentional, not a gap)
 

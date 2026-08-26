@@ -50,6 +50,19 @@ fn rc_source() -> String {
     .expect("fixture")
 }
 
+/// Two resistors placed 500 grid units apart — routing fails for their net
+/// (t286 partial-failure fixture, same as `crates/aelm-cli/tests/cli_e2e.rs`'s
+/// `test_pipeline_render_stage_routing_failure_exits_nonzero_and_reports_diagnostic`),
+/// but the pipeline still returns a complete `image_base64` alongside
+/// `success: false` + an `E-RTE-001` diagnostic.
+fn routing_failure_source() -> String {
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/routing_failure_two_resistors.aelm"
+    ))
+    .expect("fixture")
+}
+
 fn public_catalog() -> String {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../aelm/registry/index-v1.json")
@@ -284,6 +297,78 @@ async fn test_mcp_call_render_png() {
         .await
         .expect("call_tool render_png");
     assert_eq!(result.is_error, Some(false));
+    client.cancel().await.expect("cancel");
+}
+
+/// t294: a partial routing failure (t286) must still forward `success:false`
+/// diagnostics to the MCP caller, not just the image. `isError` stays
+/// `false` — this is "the render succeeded producing an image but has a
+/// warning inside it", not a tool-call failure.
+#[tokio::test]
+async fn test_mcp_call_render_svg_surfaces_routing_failure_diagnostics() {
+    let (client, _server) = setup().await;
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("render_svg").with_arguments(
+                serde_json::json!({ "source": routing_failure_source() })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool render_svg");
+    assert_eq!(
+        result.is_error,
+        Some(false),
+        "partial routing failure must not set isError; image is still returned"
+    );
+    let text = tool_text(&result);
+    assert!(
+        text.contains("E-RTE-001"),
+        "expected E-RTE-001 diagnostic text in render_svg result, got: {text}"
+    );
+    assert!(
+        text.contains("U1") && text.contains("C7"),
+        "expected failed net's endpoint names in render_svg result, got: {text}"
+    );
+    client.cancel().await.expect("cancel");
+}
+
+/// Same partial-failure contract for `render_png`.
+#[tokio::test]
+async fn test_mcp_call_render_png_surfaces_routing_failure_diagnostics() {
+    let (client, _server) = setup().await;
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("render_png").with_arguments(
+                serde_json::json!({ "source": routing_failure_source(), "dpi": 72 })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool render_png");
+    assert_eq!(
+        result.is_error,
+        Some(false),
+        "partial routing failure must not set isError; image is still returned"
+    );
+    let text = tool_text(&result);
+    assert!(
+        text.contains("E-RTE-001"),
+        "expected E-RTE-001 diagnostic text in render_png result, got: {text}"
+    );
+    assert!(
+        text.contains("U1") && text.contains("C7"),
+        "expected failed net's endpoint names in render_png result, got: {text}"
+    );
+    // The image content must still be present alongside the diagnostics text.
+    assert!(
+        result.content.iter().any(|c| c.raw.as_image().is_some()),
+        "render_png must still return the image content on partial routing failure"
+    );
     client.cancel().await.expect("cancel");
 }
 
