@@ -1,0 +1,35 @@
+{
+  "name": "aelm-mcp",
+  "version": "0.7.2",
+  "description": "MCP server + skills for the Aelm circuit-CAD toolchain. Lets an AI parse, render, analyze, and edit text-based electronic circuit diagrams.",
+  "author": {
+    "name": "AlphaElements",
+    "email": "support@alphaelements.co.jp",
+    "url": "https://github.com/alphaelements"
+  },
+  "homepage": "https://github.com/alphaelements/aelm-mcp",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alphaelements/aelm-mcp.git"
+  },
+  "license": "MIT",
+  "keywords": [
+    "mcp",
+    "eda",
+    "circuit",
+    "cad",
+    "ai",
+    "aelm",
+    "schematic",
+    "electronics",
+    "claude-code-plugin"
+  ],
+  "files": [
+    "plugin.json",
+    "mcp.json",
+    "AGENTS.md",
+    "README.md",
+    ".claude-plugin/",
+    "skills/"
+  ]
+}
