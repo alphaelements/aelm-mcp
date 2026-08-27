@@ -1225,13 +1225,31 @@ async fn test_mcp_call_preview_style_surfaces_routing_failure_diagnostics() {
         "partial routing failure must not set isError; both variants are still returned"
     );
     let text = tool_text(&result);
+    let baseline_prefix = "baseline (light): ";
+    let baseline_diagnostics = text
+        .split(baseline_prefix)
+        .nth(1)
+        .unwrap_or_else(|| panic!("expected a '{baseline_prefix}' diagnostics block, got: {text}"));
     assert!(
-        text.contains("E-RTE-001"),
-        "expected E-RTE-001 diagnostic text in preview_style result, got: {text}"
+        baseline_diagnostics.contains("E-RTE-001"),
+        "expected E-RTE-001 diagnostic text in preview_style baseline result, got: {text}"
     );
     assert!(
-        text.contains("U1") && text.contains("C7"),
-        "expected failed net's endpoint names in preview_style result, got: {text}"
+        baseline_diagnostics.contains("U1") && baseline_diagnostics.contains("C7"),
+        "expected failed net's endpoint names in preview_style baseline result, got: {text}"
+    );
+    let variant_prefix = "variant (dark): ";
+    let variant_diagnostics = text
+        .split(variant_prefix)
+        .nth(1)
+        .unwrap_or_else(|| panic!("expected a '{variant_prefix}' diagnostics block, got: {text}"));
+    assert!(
+        variant_diagnostics.contains("E-RTE-001"),
+        "expected E-RTE-001 diagnostic text in preview_style variant result, got: {text}"
+    );
+    assert!(
+        variant_diagnostics.contains("U1") && variant_diagnostics.contains("C7"),
+        "expected failed net's endpoint names in preview_style variant result, got: {text}"
     );
     let image_count = result
         .content

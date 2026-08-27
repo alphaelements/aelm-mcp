@@ -113,16 +113,27 @@ struct RenderedSvg {
 
 /// Render one circuit to SVG via the pipeline, returning the raw XML (plus any
 /// `success: false` diagnostics text) or an error string.
-async fn render_one(cli: &AelmCli, source: &str) -> Result<RenderedSvg, String> {
-    let args = [
+///
+/// `theme` selects the render theme (`light`/`dark`, matching the CLI
+/// `pipeline --theme` flag); `None` uses the CLI's own default (`light`).
+async fn render_one(
+    cli: &AelmCli,
+    source: &str,
+    theme: Option<&str>,
+) -> Result<RenderedSvg, String> {
+    let mut args = vec![
         "pipeline",
         "--stdin",
         "--stages",
         "render",
         "--render-format",
         "svg",
-        "--json",
     ];
+    if let Some(theme) = theme {
+        args.push("--theme");
+        args.push(theme);
+    }
+    args.push("--json");
     match cli.run_json(&args, Some(source)).await {
         Ok(env) => {
             let svg = env
@@ -149,7 +160,7 @@ pub async fn render_batch(cli: &AelmCli, sources: &[String]) -> CallToolResult {
         )]);
     }
     // Render concurrently.
-    let futures = sources.iter().map(|s| render_one(cli, s));
+    let futures = sources.iter().map(|s| render_one(cli, s, None));
     let results = futures_join_all(futures).await;
 
     let mut content: Vec<Content> = Vec::with_capacity(results.len() * 2);
@@ -200,33 +211,11 @@ where
 /// theme-only baseline.
 pub async fn preview_style(cli: &AelmCli, source: &str, theme: Option<&str>) -> CallToolResult {
     let theme = theme.unwrap_or("light");
-    let baseline = render_one(cli, source).await;
+    let baseline = render_one(cli, source, Some(theme)).await;
     // The "styled" preview here is the dark-theme variant, a concrete visual
     // delta the model can compare against the light baseline.
     let styled_theme = if theme == "dark" { "light" } else { "dark" };
-    let styled_args = [
-        "pipeline",
-        "--stdin",
-        "--stages",
-        "render",
-        "--render-format",
-        "svg",
-        "--theme",
-        styled_theme,
-        "--json",
-    ];
-    let styled = match cli.run_json(&styled_args, Some(source)).await {
-        Ok(env) => env
-            .get("data")
-            .and_then(|d| d.get("render"))
-            .and_then(|r| r.get("image_base64"))
-            .and_then(Value::as_str)
-            .map(|svg| RenderedSvg {
-                svg: svg.to_string(),
-                diagnostics: diagnostics_text(&env),
-            }),
-        Err(_) => None,
-    };
+    let styled = render_one(cli, source, Some(styled_theme)).await.ok();
 
     match (baseline, styled) {
         (Ok(base), Some(alt)) => {
