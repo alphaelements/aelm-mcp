@@ -1,0 +1,18 @@
+# aelm-version: 0.5.0
+part Resistor {
+    pins {
+        p1: passive @1
+        p2: passive @2
+    }
+    symbol: resistor
+}
+
+module Main {
+    instances {
+        U1: Resistor(value: 4.7k) place: (0, 0)
+        C7: Resistor(value: 10k) place: (500, 500)
+    }
+    connections {
+        U1.p2 -> C7.p1
+    }
+}

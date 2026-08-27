@@ -36,6 +36,7 @@ Error rules indicate definite problems that must be fixed.
 | DRC-E008 | Error | Dangling pin reference | A `connections{}` endpoint names a pin that does not exist on the resolved part |
 | DRC-E009 | Error | Unresolved instance type | Instance `type_name` does not resolve to any known part or module — message: `Unresolved part reference: instance 'U1' has unknown type_name 'OpAmpXYZ'` |
 | DRC-E010 | Error | Scope-aware net-name collision | Two `NetDef` declarations in the *same* container resolve to the same scope-canonical net key (`NetScope`-aware, t113) — NOT a flat project-wide name check, so same-name nets in unrelated `Local`/`Hierarchical` scopes and intentional cross-container `Global` re-declaration are never flagged |
+| DRC-E011 | Error | Symbol template missing required parameters | A part's `symbol:` reference names a known parametric builtin template (`ic`, `connector`) but supplies none of the parameter combinations it requires — message: `part 'MILConnector14': symbol template 'connector' requires parameter 'count' or 'left' (use \`symbol: connector(count: 14)\` or \`symbol: connector(left: 7, right: 7)\`)` (t283) |
 
 > **Note (DRC-E001)**: despite the `E` prefix (and living in this "Error Rules" table for historical/naming-convention reasons), `DRC-E001` has been emitted at `Severity::Warning` since issue #186 — unconnected pins are common in work-in-progress schematics and should not block rendering/export. This is the only code in this document where the table section and the actual severity value diverge; every other row's `Severity` column is exactly what the diagnostic carries.
 
@@ -131,6 +132,21 @@ Internally this merges `aelm analyze geometry`'s `pin-wire-crossing` L2
 checker findings into the DRC diagnostic output as `DRC-W007`. It cannot be
 toggled through the `drc {}` `.aproj` block — `--include-geometry` is the
 only switch.
+
+### DRC-E011: symbol template parameter validation
+
+Like `DRC-W007`, `DRC-E011` is not implemented inside `aelm-drc` (`aelm-drc`
+does not depend on `aelm-symbol`'s template-resolution layer). Unlike
+`DRC-W007`, it runs unconditionally as part of the default `aelm check` —
+no `--include-geometry`-style opt-in flag is needed, because it is a
+lightweight parameter-presence check (`aelm_symbol::validate_symbol_ref`),
+not full symbol resolution or a layout build. Before t283, a part whose
+`symbol:` reference was missing required parameters (e.g. `symbol:
+connector` with neither `count` nor `left`/`right`) fell through to the
+unrelated `DRC-E009` ("unknown `type_name`") wording, which wrongly implied
+the part name itself was unresolved — the part and template name both
+resolve fine in this case; only the template's own parameters are
+incomplete.
 
 ## DRC Suppression
 

@@ -50,8 +50,8 @@ which is what must be compared against the CLI's exit-code-derived
 | `check` | `validate` | MCP omits `--strict-feature-version` (see §3) |
 | `fmt` (no `--check`) | `format` | See §3 for the `--check`-only gap |
 | `parse` | `parse` | |
-| `render` / `export-svg` | `render_svg` | via `pipeline --stages render --render-format svg` |
-| `export-png` | `render_png` | via `pipeline --stages render --render-format png` |
+| `render` / `export-svg` | `render_svg` | via `pipeline --stages render --render-format svg`; partial routing failure still returns the image (see note below table) |
+| `export-png` | `render_png` | via `pipeline --stages render --render-format png`; partial routing failure still returns the image (see note below table) |
 | `symbols render` (no `--params`) | `render_symbol` | See §3 for parametric-symbol gap |
 | `parts list` | `list_parts` | |
 | `parts search` | `search_parts` | |
@@ -85,6 +85,42 @@ which is what must be compared against the CLI's exit-code-derived
 | `lib info` (with `--kind module`) | `get_module` | Local catalog only; includes definition and dependency metadata |
 | `lib suggest-pins` | `suggest_symbol_pins` | SVG pin candidate suggestion; returns vertices and edge midpoints with recommended directions |
 | `fields set` | `set_field_display` | `t255` §6.1/§7.2 — sets `visible`/`offset`/`anchor`/... on one instance's `fields {}` entry (reverse-sync); N-03: sole entry point, no separate visibility-only tool |
+
+**Note on `render_svg`/`render_png` and partial routing failure (t286, t294)**:
+both wrap `aelm pipeline --stages render`, which can return a non-zero exit
+status while still writing a complete JSON envelope to stdout — this
+happens when routing fails for one or more individual nets but not the
+whole render (see `docs/dsl-reference.md`'s "Routing Partial-Failure
+Behavior (t286)" section for the full envelope shape and the dashed-red-line
+rendering convention). `AelmCli::run_json` recovers this envelope from
+stdout even on a non-zero exit, so the MCP call itself never surfaces as a
+transport-level `isError` in this case. As of t294, `render_svg`/`render_png`
+inspect the recovered envelope's `success`/`diagnostics` fields: when
+`success: false` and `diagnostics` is non-empty, they append one extra
+`Content::text` block (after the existing image content) listing each
+diagnostic's code/severity/message — e.g. the `E-RTE-001` routing failure
+message naming the unrouted net's endpoints. `CallToolResult.isError` stays
+`false` in this case (the tool call itself succeeded and the image is still
+returned; a partial routing failure is a warning inside a successful
+result, not a tool-call failure). A caller can also still infer partial
+failure by inspecting the returned SVG's own markup (`render_svg`'s
+`Content::text` copy) for the `stroke="rgb(255,68,68)"` / `stroke-dasharray`
+highlight, but the diagnostics text block is now the direct, MCP-level
+parity path with the CLI's `success`/`diagnostics` fields for this failure
+mode. `render_symbol` is unaffected (single-symbol render via
+`aelm symbols render`, no routing stage). `render_batch`/`preview_style`
+go through the same JSON-envelope pipeline call and, as of t296, forward
+`success`/`diagnostics` the same way: their shared `render_one` helper
+(`src/tools/advanced.rs`) now returns the envelope's diagnostics text
+alongside the SVG instead of discarding it. `render_batch` appends a
+`circuit {i}: <diagnostics text>` block per affected item (each item is
+rendered/reported independently — one circuit's routing failure does not
+affect the others' output), and `preview_style` appends a
+`baseline (<theme>): <diagnostics text>` / `variant (<theme>): <diagnostics
+text>` block per affected variant. `CallToolResult.isError` stays `false`
+in both cases — same rationale as `render_svg`/`render_png`, a partial
+routing failure is a warning inside a still-successful render, not a
+tool-call failure.
 
 ## §2 MCP-only capabilities (no CLI equivalent — intentional, not a gap)
 
@@ -142,6 +178,7 @@ the row does not itself close the gap.
 | `generate-bench-fixture` | Not a real gap — a dev/CI-only tool (t97) that synthesizes a synthetic benchmark circuit fixture for the L6 perf-bench harness (`scripts/bench-smoke.sh`, `aelm_render::bench_fixture_gen`); it has no circuit-design use case and is intentionally not exposed as an MCP tool | Documented here so `check-cli-mcp-parity.sh` does not flag it as a false-positive gap |
 | `fields list` | No MCP tool dumps the fully-resolved (structural-cascade) field set for an instance | Not a hard gap: `get_module`/`parse` already surface `PartDef.fields`/`InstanceDef.fields` (the raw DSL declarations) via existing MCP tools; only the final resolved cascade (builtin -> part -> instance merge) has no MCP tool of its own |
 | `fields preview-drag` | Not a real gap — a dev/CI-only diagnostic tool (`t271` Phase A) that compares a field label's naive canvas-plane drag-preview position against `apply_field_label_move`'s actual committed position, to verify the `VSCode` drag-preview coordinate math in CI without a `VSCode`/WASM runtime; it has no circuit-design use case and is intentionally not exposed as an MCP tool | Documented here so `check-cli-mcp-parity.sh` does not flag it as a false-positive gap |
+| `lib update-symbol` | No MCP tool updates a `symbol {}` block's pins/label-anchor inside an existing `.alib` file; this is a local-file JSON-input operation that today only serves as the `VSCode` symbol editor's CLI backend | An MCP-only agent cannot update a library symbol's pin layout without shelling out |
 
 ## §4 GUI-only capabilities (no CLI/MCP equivalent)
 
