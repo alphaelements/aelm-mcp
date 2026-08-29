@@ -260,6 +260,30 @@ pub struct SetFieldDisplayArgs {
     pub field: String,
     /// Properties to set on the field's `fields {}` entry.
     pub props: FieldDisplayPropsArgs,
+    /// Replace `props.offset` with the best collision-avoiding candidate the
+    /// `suggest_field_placement` search finds, instead of writing the given
+    /// offset verbatim (BD-FieldDisplay §9.3). Defaults to `false`; omitting
+    /// it reproduces the pre-§9.3 behavior exactly.
+    #[serde(default)]
+    pub auto_avoid_collision: Option<bool>,
+}
+
+/// `suggest_field_placement` arguments. Mirrors [`SetFieldDisplayArgs`]'s
+/// first three fields exactly (`source`/`instance`/`field`) so an agent can
+/// chain suggest -> set without reshaping its arguments.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SuggestFieldPlacementArgs {
+    /// Aelm circuit source (`.aelm` text).
+    pub source: String,
+    /// Instance name (e.g. `R1`).
+    pub instance: String,
+    /// Field ID (`mpn`, `rating`, `value`, ...).
+    pub field: String,
+    /// How many top-ranked candidates to return (default 3). Controls the
+    /// returned count only — the search range is fixed, so raising this does
+    /// not slow the search down.
+    #[serde(default)]
+    pub candidates: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -674,7 +698,7 @@ impl AelmMcpServer {
     }
 
     #[tool(
-        description = "Set field display properties (visible, offset, anchor, font, color, format) on one instance's `fields {}` entry. This is the sole entry point for field visibility too — pass `{ \"visible\": true }` in `props`. Returns modified source."
+        description = "Set field display properties (visible, offset, anchor, font, color, format) on one instance's `fields {}` entry. This is the sole entry point for field visibility too — pass `{ \"visible\": true }` in `props`. Set `auto_avoid_collision: true` to replace `props.offset` with the best collision-avoiding candidate (default false). Returns modified source."
     )]
     async fn set_field_display(
         &self,
@@ -694,6 +718,24 @@ impl AelmMcpServer {
             a.props.rotation,
             a.props.color.as_deref(),
             a.props.format.as_deref(),
+            a.auto_avoid_collision.unwrap_or(false),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Suggest collision-avoiding `offset` candidates for one instance field label, ranked best-first (fewest conflicts, then nearest to the current position). Read-only. Each candidate carries `{offset, anchor, conflict_count, conflicts}`; `offset` is in grid units and can be passed straight to `set_field_display`'s `props.offset`. `outcome` always states what the search found, including when no collision-free placement exists."
+    )]
+    async fn suggest_field_placement(
+        &self,
+        Parameters(a): Parameters<SuggestFieldPlacementArgs>,
+    ) -> CallToolResult {
+        tools::fields::suggest_field_placement(
+            &self.cli,
+            &a.source,
+            &a.instance,
+            &a.field,
+            a.candidates,
         )
         .await
     }

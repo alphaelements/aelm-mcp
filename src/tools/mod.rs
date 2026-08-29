@@ -9,6 +9,7 @@ pub mod decoupling_cluster;
 pub mod docs;
 pub mod edit;
 pub mod examples;
+pub mod fields;
 pub mod generate;
 pub mod geometry;
 pub mod library;

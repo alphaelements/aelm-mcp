@@ -84,7 +84,8 @@ which is what must be compared against the CLI's exit-code-derived
 | `lib search` (with `--kind module`) | `search_modules` | Local catalog only; read-only |
 | `lib info` (with `--kind module`) | `get_module` | Local catalog only; includes definition and dependency metadata |
 | `lib suggest-pins` | `suggest_symbol_pins` | SVG pin candidate suggestion; returns vertices and edge midpoints with recommended directions |
-| `fields set` | `set_field_display` | `t255` §6.1/§7.2 — sets `visible`/`offset`/`anchor`/... on one instance's `fields {}` entry (reverse-sync); N-03: sole entry point, no separate visibility-only tool |
+| `fields set` | `set_field_display` | `t255` §6.1/§7.2 — sets `visible`/`offset`/`anchor`/... on one instance's `fields {}` entry (reverse-sync); N-03: sole entry point, no separate visibility-only tool. `t270.1` adds `auto_avoid_collision` (CLI `--auto-avoid-collision`, default `false`): when `true`, `props.offset` seeds the BD-FieldDisplay §9.2 candidate search and the best candidate is written instead |
+| `fields suggest` | `suggest_field_placement` | BD-FieldDisplay §9.2 (`t270.1`) — ranked collision-avoiding `offset` candidates for one field label. Read-only; returns `{offset, anchor, conflict_count, conflicts}` per candidate plus an `outcome` string that always states what the search found (including "no collision-free placement exists"). `offset` is in grid units and feeds `set_field_display`'s `props.offset` directly |
 
 **Note on `render_svg`/`render_png` and partial routing failure (t286, t294)**:
 both wrap `aelm pipeline --stages render`, which can return a non-zero exit

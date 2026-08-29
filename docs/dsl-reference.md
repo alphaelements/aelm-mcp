@@ -532,6 +532,54 @@ instances {
 Cascade order (highest priority first): instance `fields {}` → part
 `fields {}` → builtin default.
 
+#### Placing a field label out of the way (`suggest_field_placement`)
+
+A field label that lands on a wire, a pin stub, a symbol body, or another
+label does not move itself — auto-placement (`offset` omitted) stacks fields
+below the designator without looking at what is already drawn there. Rather
+than guessing offsets and re-rendering, ask for candidates:
+
+`suggest_field_placement(source, instance, field, candidates?)` returns a
+ranked list, best first (fewest conflicts, then nearest to the label's
+current position):
+
+```json
+{
+  "current_offset": [5.0, -0.5],
+  "current_conflicts": [
+    { "check_id": "text-interference", "owner_id": "text:GATE_BP2" },
+    { "check_id": "line-interference", "owner_id": "line" }
+  ],
+  "candidates": [
+    { "offset": [5.0, 0.5], "anchor": "left", "conflict_count": 0,
+      "conflicts": [], "distance_from_baseline": 1.0 }
+  ],
+  "outcome": "25 offsets evaluated; best candidate is collision-free (baseline had 5 conflict(s))"
+}
+```
+
+- `offset` is in **grid units**, symbol-local — the same unit `fields {}`'s
+  own `offset` uses, so it can be passed straight to `set_field_display`'s
+  `props.offset` (or `aelm fields set --offset X,Y`) with no conversion.
+- `candidates` (default 3) controls **how many results come back**, not how
+  hard the search works: the search range is fixed, so raising it costs
+  nothing.
+- `anchor` is reported, not searched. Changing a field's anchor is a
+  separate decision — set it explicitly via `props.anchor`.
+- The tool never writes the source. Nothing is applied until you call
+  `set_field_display` with a chosen offset.
+- When no placement is collision-free (a label boxed in by dense
+  surroundings), `candidates` still comes back non-empty with each entry's
+  residual `conflicts` listed, and `outcome` says so — it is never an
+  unexplained empty array.
+
+For the "just put it somewhere that works" shortcut, pass
+`auto_avoid_collision: true` to `set_field_display`. It defaults to
+`false`; when `true`, `props.offset` becomes the search's starting point and
+the best candidate is written back instead of the given value. CLI
+equivalents: `aelm fields suggest <file> <instance> <field> [--candidates N]`
+and `aelm fields set ... --auto-avoid-collision`.
+
 #### `fields {}` vs `notes {}`
 
 Use `fields {}` for structured part metadata that should cascade from the

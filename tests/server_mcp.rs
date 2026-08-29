@@ -600,6 +600,263 @@ async fn test_mcp_call_set_field_display() {
     client.cancel().await.expect("cancel");
 }
 
+/// t270.1 (BD-FieldDisplay §9.2): the tool is registered with the arg shape
+/// an agent can chain from, AND it actually returns a ranked candidate list
+/// for a real source — a listing-only assertion would not catch a tool that
+/// is wired up but broken.
+#[tokio::test]
+async fn test_mcp_suggest_field_placement_is_listed_and_returns_ranked_candidates() {
+    let (client, _server) = setup().await;
+
+    let tools = client.list_all_tools().await.expect("list_all_tools");
+    let tool = tools
+        .iter()
+        .find(|t| t.name == "suggest_field_placement")
+        .expect("suggest_field_placement should be registered in tools/list");
+    let schema = serde_json::to_value(&*tool.input_schema).expect("schema as JSON");
+    let props = schema["properties"]
+        .as_object()
+        .expect("schema has properties");
+    for key in ["source", "instance", "field", "candidates"] {
+        assert!(
+            props.contains_key(key),
+            "suggest_field_placement schema must expose `{key}`; got {props:?}"
+        );
+    }
+    let required: Vec<&str> = schema["required"]
+        .as_array()
+        .expect("schema has required")
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        !required.contains(&"candidates"),
+        "`candidates` must be optional; required = {required:?}"
+    );
+
+    // A source whose `type_name` label is deliberately parked on its own body.
+    let source = rc_source().replace(
+        "R1: Resistor place: (0, 0)",
+        "R1: Resistor place: (0, 0) fields { type_name: { visible: true, offset: (0, 0) } }",
+    );
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("suggest_field_placement").with_arguments(
+                serde_json::json!({
+                    "source": source,
+                    "instance": "R1",
+                    "field": "type_name"
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool suggest_field_placement");
+    assert_eq!(result.is_error, Some(false), "{}", tool_text(&result));
+
+    let envelope: serde_json::Value =
+        serde_json::from_str(&tool_text(&result)).expect("tool returns a JSON envelope");
+    assert_eq!(envelope["success"], true);
+    let candidates = envelope["data"]["candidates"]
+        .as_array()
+        .expect("data.candidates is an array");
+    assert!(
+        !candidates.is_empty(),
+        "the ranking must not come back empty: {envelope}"
+    );
+    for c in candidates {
+        assert!(c["offset"].is_array(), "candidate carries offset: {c}");
+        assert!(c["anchor"].is_string(), "candidate carries anchor: {c}");
+        assert!(
+            c["conflict_count"].is_u64(),
+            "candidate carries conflict_count: {c}"
+        );
+        assert!(
+            c["conflicts"].is_array(),
+            "candidate carries conflicts: {c}"
+        );
+    }
+    // Ascending by conflict_count — the whole point of a "ranked" list.
+    let counts: Vec<u64> = candidates
+        .iter()
+        .map(|c| c["conflict_count"].as_u64().unwrap())
+        .collect();
+    assert!(
+        counts.windows(2).all(|w| w[0] <= w[1]),
+        "candidates must be ranked ascending by conflict_count, got {counts:?}"
+    );
+    assert!(
+        envelope["data"]["outcome"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty()),
+        "the search must always state its outcome: {envelope}"
+    );
+
+    client.cancel().await.expect("cancel");
+}
+
+/// t270.1 (BD-FieldDisplay §9.3): `auto_avoid_collision` defaults to `false`.
+/// Omitting it, and passing it explicitly as `false`, must both produce the
+/// byte-identical source a pre-§9.3 build produced — compared against a fixed
+/// expected string, not against a re-run of the new code.
+#[tokio::test]
+async fn test_mcp_set_field_display_auto_avoid_collision_defaults_to_off() {
+    let (client, _server) = setup().await;
+
+    let call = |args: serde_json::Value| {
+        let client = client.clone();
+        async move {
+            let result = client
+                .call_tool(
+                    CallToolRequestParams::new("set_field_display")
+                        .with_arguments(args.as_object().unwrap().clone()),
+                )
+                .await
+                .expect("call_tool set_field_display");
+            assert_eq!(result.is_error, Some(false), "{}", tool_text(&result));
+            let envelope: serde_json::Value =
+                serde_json::from_str(&tool_text(&result)).expect("JSON envelope");
+            envelope["data"]["source"]
+                .as_str()
+                .expect("data.source")
+                .to_string()
+        }
+    };
+
+    let base = serde_json::json!({
+        "source": rc_source(),
+        "instance": "R1",
+        "field": "type_name",
+        "props": { "visible": true, "offset": [0.0, 0.0] }
+    });
+    let mut explicit_false = base.clone();
+    explicit_false["auto_avoid_collision"] = serde_json::Value::Bool(false);
+
+    let omitted = call(base).await;
+    let explicit = call(explicit_false).await;
+
+    // Fixed expectation: `(0, 0)` is written verbatim, unmoved.
+    assert!(
+        omitted.contains("type_name: { visible: true, offset: (0, 0) }"),
+        "omitting auto_avoid_collision must write the offset verbatim; got:\n{omitted}"
+    );
+    assert_eq!(
+        omitted, explicit,
+        "auto_avoid_collision: false must be identical to omitting it"
+    );
+
+    client.cancel().await.expect("cancel");
+}
+
+/// t270.1 (BD-FieldDisplay §9.3): `auto_avoid_collision: true` moves the
+/// label off the colliding offset, onto the 0.5-grid lattice, and lands on
+/// exactly the offset `suggest_field_placement` ranks first for the same
+/// input — the two share one search.
+#[tokio::test]
+async fn test_mcp_set_field_display_auto_avoid_collision_applies_the_top_candidate() {
+    let (client, _server) = setup().await;
+
+    // `type_name` already parked at (0, 0), so `suggest`'s own baseline is
+    // exactly the offset `props.offset: [0, 0]` stages.
+    let source = rc_source().replace(
+        "R1: Resistor place: (0, 0)",
+        "R1: Resistor place: (0, 0) fields { type_name: { visible: true, offset: (0, 0) } }",
+    );
+
+    let suggest = client
+        .call_tool(
+            CallToolRequestParams::new("suggest_field_placement").with_arguments(
+                serde_json::json!({
+                    "source": source,
+                    "instance": "R1",
+                    "field": "type_name",
+                    "candidates": 1
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool suggest_field_placement");
+    let suggest_env: serde_json::Value =
+        serde_json::from_str(&tool_text(&suggest)).expect("JSON envelope");
+    let best = &suggest_env["data"]["candidates"][0]["offset"];
+    let (bx, by) = (
+        best[0].as_f64().expect("offset x"),
+        best[1].as_f64().expect("offset y"),
+    );
+    for v in [bx, by] {
+        assert!(
+            (v / 0.5 - (v / 0.5).round()).abs() < 1e-9,
+            "offset component {v} must be a multiple of 0.5 grid units"
+        );
+    }
+
+    let applied = client
+        .call_tool(
+            CallToolRequestParams::new("set_field_display").with_arguments(
+                serde_json::json!({
+                    "source": source,
+                    "instance": "R1",
+                    "field": "type_name",
+                    "props": { "offset": [0.0, 0.0] },
+                    "auto_avoid_collision": true
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            ),
+        )
+        .await
+        .expect("call_tool set_field_display");
+    assert_eq!(applied.is_error, Some(false), "{}", tool_text(&applied));
+    let applied_env: serde_json::Value =
+        serde_json::from_str(&tool_text(&applied)).expect("JSON envelope");
+    let updated = applied_env["data"]["source"].as_str().expect("data.source");
+
+    assert!(
+        !updated.contains("type_name: { visible: true, offset: (0, 0) }"),
+        "auto_avoid_collision: true must move the label off (0, 0); got:\n{updated}"
+    );
+    let expected = format!("offset: ({bx}, {by})");
+    assert!(
+        updated.contains(&expected),
+        "auto_avoid_collision: true must write the SAME offset suggest_field_placement \
+         ranks first (expected `{expected}`); got:\n{updated}"
+    );
+
+    // Reverse-sync scope: only the target field's own line changed.
+    let before_lines: Vec<&str> = source.lines().collect();
+    let after_lines: Vec<&str> = updated.lines().collect();
+    assert_eq!(
+        before_lines.len(),
+        after_lines.len(),
+        "no lines added or removed"
+    );
+    let changed: Vec<(&str, &str)> = before_lines
+        .iter()
+        .zip(after_lines.iter())
+        .filter(|(b, a)| b != a)
+        .map(|(b, a)| (*b, *a))
+        .collect();
+    assert_eq!(changed.len(), 1, "exactly one line may change: {changed:?}");
+    assert!(
+        changed[0].1.contains("type_name: {"),
+        "the changed line must be the target field's own entry: {:?}",
+        changed[0]
+    );
+    assert!(
+        !changed[0].1.contains("C1:"),
+        "no other instance may be touched: {:?}",
+        changed[0]
+    );
+
+    client.cancel().await.expect("cancel");
+}
+
 #[tokio::test]
 async fn test_mcp_call_scaffold_circuit() {
     let (client, _server) = setup().await;
