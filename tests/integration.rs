@@ -584,6 +584,66 @@ async fn test_analyze_geometry_unknown_module_errors_rather_than_silently_empty(
     );
 }
 
+/// t313 regression guard: `VALID_CHECK_IDS` (aelm-mcp) used to lag behind the
+/// CLI's `default_checker_registry()` by two ids (`rail-collinearity`,
+/// `pin-wire-crossing`), so this real-binary call would have returned
+/// `InvalidArgument` before ever reaching `aelm`. Runs against the real
+/// `aelm` binary (not `unspawnable_cli()`) so a pass proves the checker id is
+/// both accepted by the MCP allowlist *and* actually understood by the CLI.
+#[tokio::test]
+async fn test_analyze_geometry_check_rail_collinearity_reaches_cli_successfully() {
+    let check = vec!["rail-collinearity".to_string()];
+    let r = tools::geometry::analyze_geometry(
+        &cli(),
+        &rc_source(),
+        false,
+        false,
+        None,
+        Some(&check),
+        None,
+    )
+    .await;
+    assert!(
+        is_success(&r),
+        "analyze_geometry(check: ['rail-collinearity']) must not error"
+    );
+    let text = result_text(&r);
+    assert!(
+        !text.contains("invalid check id"),
+        "rail-collinearity must not be rejected as an invalid check id: {text}"
+    );
+    let v: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+    assert!(v["data"]["findings"].is_array());
+}
+
+/// Sibling of the test above for `pin-wire-crossing` (`done_criteria` #3 of
+/// t313 names this exact check id).
+#[tokio::test]
+async fn test_analyze_geometry_check_pin_wire_crossing_reaches_cli_successfully() {
+    let check = vec!["pin-wire-crossing".to_string()];
+    let r = tools::geometry::analyze_geometry(
+        &cli(),
+        &rc_source(),
+        false,
+        false,
+        None,
+        Some(&check),
+        None,
+    )
+    .await;
+    assert!(
+        is_success(&r),
+        "analyze_geometry(check: ['pin-wire-crossing']) must not error"
+    );
+    let text = result_text(&r);
+    assert!(
+        !text.contains("invalid check id"),
+        "pin-wire-crossing must not be rejected as an invalid check id: {text}"
+    );
+    let v: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
+    assert!(v["data"]["findings"].is_array());
+}
+
 // ── skill documentation ────────────────────────────────────────────────────
 
 /// Extract the `arguments` object of every `analyze_geometry` tool-call example

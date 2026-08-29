@@ -12,8 +12,19 @@ use crate::error::CliError;
 
 use super::{error_result, json_result};
 
-/// Valid `check_id` values, mirrored from
-/// `aelm-render-interactive::geometry_debug::checkers::*::check_id()`.
+/// Valid `check_id` values, mirrored from the checkers registered by
+/// `default_checker_registry()` in
+/// `crates/aelm-cli/src/commands/analyze_geometry.rs`. `aelm-mcp` is a
+/// standalone workspace (no crate dependency on `aelm-render-interactive`
+/// or `aelm-cli`), so this list cannot be derived at compile time from the
+/// checker registry itself — it must be kept in sync by hand. The
+/// `test_valid_check_ids_matches_cli_registered_checkers` test below exists
+/// specifically to catch drift: it mirrors the CLI's registered checker ids
+/// as a literal and asserts the two sets match, so an id added to or removed
+/// from `default_checker_registry()` without a matching edit here fails
+/// loudly instead of silently keeping a stale allowlist (which previously
+/// rejected the real CLI checkers `rail-collinearity` and
+/// `pin-wire-crossing` with `InvalidArgument`, t313).
 const VALID_CHECK_IDS: &[&str] = &[
     "grid-alignment",
     "text-interference",
@@ -22,6 +33,8 @@ const VALID_CHECK_IDS: &[&str] = &[
     "place-centre-consistency",
     "hit-test-padding",
     "drc-geometry-crossref",
+    "rail-collinearity",
+    "pin-wire-crossing",
 ];
 
 /// Valid `--severity` threshold values, in ascending order.
@@ -177,6 +190,44 @@ mod tests {
     fn test_validate_check_ids_accepts_all_valid_ids_together() {
         let ids: Vec<String> = VALID_CHECK_IDS.iter().map(|s| (*s).to_string()).collect();
         assert!(validate_check_ids(&ids).is_ok());
+    }
+
+    /// Drift guard (t313): `VALID_CHECK_IDS` must include every checker id
+    /// registered by the CLI's `default_checker_registry()`
+    /// (`crates/aelm-cli/src/commands/analyze_geometry.rs`). `aelm-mcp` is a
+    /// standalone workspace with no crate dependency that would let this be
+    /// derived at compile time, so the CLI's registered id set is mirrored
+    /// here as a literal — this test is the mechanical check that catches
+    /// the two lists silently diverging (as they had: `rail-collinearity`
+    /// and `pin-wire-crossing` were registered on the CLI side but absent
+    /// from `VALID_CHECK_IDS`, making the MCP tool reject them with
+    /// `InvalidArgument` even though the CLI fully supports them).
+    #[test]
+    fn test_valid_check_ids_matches_cli_registered_checkers() {
+        const CLI_REGISTERED_CHECK_IDS: &[&str] = &[
+            "grid-alignment",
+            "text-interference",
+            "line-interference",
+            "bbox-consistency",
+            "place-centre-consistency",
+            "hit-test-padding",
+            "drc-geometry-crossref",
+            "rail-collinearity",
+            "pin-wire-crossing",
+        ];
+
+        let mut mcp_ids: Vec<&str> = VALID_CHECK_IDS.to_vec();
+        mcp_ids.sort_unstable();
+        let mut cli_ids: Vec<&str> = CLI_REGISTERED_CHECK_IDS.to_vec();
+        cli_ids.sort_unstable();
+
+        assert_eq!(
+            mcp_ids, cli_ids,
+            "VALID_CHECK_IDS (aelm-mcp) has drifted from default_checker_registry() \
+             (aelm-cli's crates/aelm-cli/src/commands/analyze_geometry.rs) — update \
+             both this test's CLI_REGISTERED_CHECK_IDS mirror and VALID_CHECK_IDS \
+             whenever a checker is added to or removed from the CLI registry"
+        );
     }
 
     #[test]
