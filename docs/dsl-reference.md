@@ -379,6 +379,21 @@ part PartName {
 
 The `symbol:` field is a reference into a shared symbol catalog (`SymbolRef { template_name, params }`), not a private drawing owned by one part. Many parts point at the same `(template, params)` pair — for example, `LM358` and `Timer555` in `stdlib/parts/ic.alib` both declare `symbol: ic(left: 4, right: 4)`, sharing one rectangular-body template distinguished only by pin lists and `metadata`. Before creating a new custom symbol, check whether an existing template + params combination already fits your pin count and package shape (use `list_symbols()`).
 
+### `ic`/`connector` `spacing` Parameter (t306)
+
+Both parametric templates accept an optional `spacing: N` parameter (integer, `N >= 1`, default `1`) that sets the number of grid units between consecutive pins on the same side:
+
+```aelm
+symbol: ic(left: 4, right: 4, spacing: 2)        // 4-pin IC, 2-grid-unit pin pitch
+symbol: connector(count: 4, spacing: 2)          // 4-pin connector, 2-grid-unit pitch
+symbol: ic(left: 4, right: 4, top: 2, bottom: 2, spacing: 2)  // 4-side IC, all sides
+symbol: ic(pins: 14, spacing: 2)                 // auto-assign mode also accepts spacing
+```
+
+`spacing` is resolved once, at symbol-template-construction time — the body rectangle auto-expands to fit the wider pin spread, and every downstream consumer (layout, render, routing, DRC, hit-test, the WASM bridge) reads the already-spacing-adjusted pin coordinates with no further changes needed. Because the value is an integer, every pin stays on-grid; `spacing: 0` is rejected with `E_SYM_011`.
+
+**Not yet supported**: `spacing` on a part that also declares `units { ... }` (multi-unit parts, e.g. LM358-style split packages) is ignored with a `W_PIN_002` warning — per-unit spacing is deferred to a future task. `connector_housing` has no `SymbolPin`s and does not accept `spacing`.
+
 ### units Block (Multi-Unit Parts)
 
 Splits a single physical package into multiple symbols (units). Used for parts such as the LM358 dual op-amp.
