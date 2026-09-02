@@ -245,7 +245,7 @@ floating labels. Each member keeps its own visible net label.
   (a filled dot would falsely assert the members are electrically joined).
   A real `mode: bus` net is unaffected and still renders as a solid line.
 
-### `.aproj` routing {} — `router_profile` (t130.4/t148, v0.7.0+)
+### `.aproj` routing {} — `router_profile` (t130.4/t148/t325.2, v0.7.0+)
 
 ```aproj
 project {
@@ -253,6 +253,9 @@ project {
     routing {
         router_profile: sequential_astar   // default
         // router_profile: directional_sequential_astar   // alternative implemented backend
+        // router_profile: partitioned_parallel            // alternative implemented backend
+        // router_profile: negotiated_astar                // alternative implemented backend
+        // router_profile: wavefront_negotiated             // alternative implemented backend
     }
 }
 ```
@@ -263,16 +266,31 @@ Selects which router backend algorithm routes this project's nets.
   (sequential per-net A* with deferred retry and bounded rip-up). Every
   `.aproj` without an explicit `router_profile:` key routes exactly as
   before this field existed.
-- **Four registered tokens, two implemented.** `sequential_astar` and
+- **Six registered tokens, five implemented.** `sequential_astar`,
   `directional_sequential_astar` (t148 — directional A* with staged margin
   expansion, pin-granular foreign-tip exemption, and
-  `SearchKey{point, incoming_direction}` keying) both have real backends as
-  of t148. `negotiated_astar` and `dijkstra_oracle` are reserved names for
-  future backends — they parse successfully (this is a stable DSL surface)
-  but routing a project that selects one of them fails with a configuration
-  error (no silent fallback to `sequential_astar`).
+  `SearchKey{point, incoming_direction}` keying), `partitioned_parallel`
+  (t325.2 — bulk-synchronous-parallel routing: non-overlapping net groups,
+  by margin-expanded pin-bounding-box overlap, are routed concurrently via
+  `rayon`, each against its own private obstacle-map clone; overlapping
+  groups — the common case on a densely congested layout — fall back to the
+  same sequential passes structure against one shared map),
+  `negotiated_astar` (t325.3 — `PathFinder`/`McMurchie` & Ebeling 1995 style
+  negotiated-congestion A*: soft-cost present/history penalties on congested
+  grid resources, iterative rip-up/reroute until every net converges to a
+  congestion-free route or the iteration cap is reached), and
+  `wavefront_negotiated` (t325.4 — synchronous multi-source wavefront
+  growth: every net's own pins expand a BFS frontier together in bounded
+  supersteps, with deterministic union-find same-net merging and stable-NetId
+  cross-net arbitration; any net that does not converge within the superstep
+  budget falls back to the same sequential A* pipeline `sequential_astar`
+  itself uses, so its worst case is never worse than `sequential_astar`) all
+  have real backends. `dijkstra_oracle` is the one remaining reserved name
+  for a future/in-progress backend — it parses successfully (this is a
+  stable DSL surface) but routing a project that selects it fails with a
+  configuration error (no silent fallback to `sequential_astar`).
 - **Unrecognized value is diagnosed, not silently ignored.** A typo'd
-  `router_profile` value (anything other than the four tokens above) emits a
+  `router_profile` value (anything other than the six tokens above) emits a
   `Warning` diagnostic and keeps the default (`sequential_astar`) —
   it does not fail the parse.
 - **Router-selection telemetry** (which profile actually ran, its tuning
