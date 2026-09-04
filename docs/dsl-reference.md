@@ -1492,6 +1492,51 @@ Boards that must stay physically separate should be linked with a
 
 Full spec: `wiki/Specification/BD-BlockDiagram.md` §14.4–§14.6.
 
+#### PCB (`.apcb`/`.afp`/`.astyle`) MCP tools — design confirmed, implementation pending (`TASK-P1-08`/`TASK-P6-01`)
+
+The PCB redesign v2 plan (SPEC-04, ref. `tmp/260901-03-pcb-redesign-spec.md`
+§4.4 and design memo `tmp/260905-01-pcb-undo-mcp-if-design.md`) confirms the
+I/F for 6 MCP tools that wrap the existing `aelm pcb check`/`export-svg`/
+`route` CLI subcommands plus 3 new ones (`layout --json`, `apply-move`,
+`apply-waypoint`). **None of these tools are implemented yet** — this section
+documents the confirmed contract ahead of `TASK-P6-01`'s implementation, per
+CLAUDE.md's "MCP Tool Sync (MANDATORY)" rule (design changes must record
+affected MCP tools at design time). See `aelm-mcp/docs/cli-mcp-parity.md`
+§1a for the CLI ⇔ MCP tool mapping table.
+
+All 6 tools share the same board-resolution input: either `apcb_source`
+(a standalone `.apcb` file, `from "..."` back-compat path) or
+`aproj_source` + optional `scope` (the `.aproj pcb_bindings{}`
+reverse-lookup path, `t339.1`/`t339.2` — `scope` is an explicit override,
+the reverse-lookup is the preferred path per SPEC-01's resolution
+algorithm). Optional `afp_sources[]` (footprint imports), `astyle_source`
+(zone/DRC/netclass cascade), and `aelm_source` (schematic netlist hand-off,
+enables net-aware DRC/autoroute) mirror the CLI's `--afp`/`--astyle`/`--aelm`
+flags.
+
+| Tool (planned) | CLI equivalent | Summary |
+|---|---|---|
+| `pcb_check` | `pcb check` | Parse `.apcb`/`.afp`/`.astyle` + PCB DRC. Returns `JsonEnvelope<{board_name, footprint_count, trace_count}>` |
+| `pcb_export_svg` | `pcb export-svg` | Full Stage1-3 pipeline → SVG. Partial autoroute failure still returns the image plus a diagnostics text block (mirrors `render_svg`'s existing contract) |
+| `pcb_route` | `pcb route` | Autoroute; returns resolved trace polylines and an explicit `unrouted_nets[]` list (never silently empty) |
+| `pcb_get_layout` | `pcb layout --json` (new) | Footprint/pad coordinates, traces, vias, board bounds — mirrors `aelm layout --json`'s pattern for PCB |
+| `pcb_apply_move` | `pcb apply-move` (new) | Rewrites a footprint's placement in the **`.aelm` `pcb_place:`** hint (`.apcb` has no placement syntax — footprint placement moved to the schematic in `#239`). Same "returns modified source, never mutates input" contract as `apply_move` |
+| `pcb_apply_waypoint` | `pcb apply-waypoint` (new) | Moves/inserts/deletes a trace's `via (x, y)` waypoint in `.apcb`. `move` wraps the existing `apply_pcb_trace_waypoint_move`; `insert`/`delete` need new Rust functions (not yet implemented) |
+
+`pcb annotate` (auto-placement) intentionally has **no** planned MCP tool —
+its auto-placement write behavior does not fit the existing `apply_*`
+(explicit single operation) vs `suggest_*` (proposal-only) split; judged out
+of Phase 1 scope during `TASK-P1-08`.
+
+Error diagnostics for all 6 tools reuse the standard `Diagnostic` shape
+(`severity`/`code`/`message`/`span`) folded into the JSON envelope's
+`diagnostics[]`, including the new `.aproj`/`.apcb` scope-resolution codes
+`E_PROJ_003` (no `pcb_bindings` entry matches), `E_PROJ_004` (ambiguous —
+multiple entries match the same `.apcb` path), `E_PROJ_006` (no `.aproj` and
+no `from` fallback), and `W_PROJ_005` (`pcb_bindings` and `from` disagree;
+`pcb_bindings` wins). These codes are themselves still design-only (SPEC-01,
+implementation `TASK-P1-02`) as of this writing.
+
 ---
 
 ## §5.7 Groups (`.astyle` `groups {}`) and Promote

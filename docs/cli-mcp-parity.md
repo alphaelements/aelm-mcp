@@ -87,6 +87,36 @@ which is what must be compared against the CLI's exit-code-derived
 | `fields set` | `set_field_display` | `t255` §6.1/§7.2 — sets `visible`/`offset`/`anchor`/... on one instance's `fields {}` entry (reverse-sync); N-03: sole entry point, no separate visibility-only tool. `t270.1` adds `auto_avoid_collision` (CLI `--auto-avoid-collision`, default `false`): when `true`, `props.offset` seeds the BD-FieldDisplay §9.2 candidate search and the best candidate is written instead |
 | `fields suggest` | `suggest_field_placement` | BD-FieldDisplay §9.2 (`t270.1`) — ranked collision-avoiding `offset` candidates for one field label. Read-only; returns `{offset, anchor, conflict_count, conflicts}` per candidate plus an `outcome` string that always states what the search found (including "no collision-free placement exists"). `offset` is in grid units and feeds `set_field_display`'s `props.offset` directly |
 
+### §1a PCB (design-confirmed, TASK-P6-01 implementation pending — `t339.7`)
+
+I/F design confirmed by the PCB redesign v2 plan (SPEC-04 / ARCH-13, ref.
+`tmp/260905-01-pcb-undo-mcp-if-design.md`, `tmp/260901-03-pcb-redesign-spec.md`
+§4.4). The MCP tools below are **not yet `#[tool(...)]`-annotated** in
+`server.rs` — `scripts/check-cli-mcp-parity.sh` therefore does not require
+them to exist yet; this table exists so the doc-drift gate does not later
+flag them as an undocumented *CLI* command once TASK-P6-01 lands the new
+`pcb` subcommands (`layout --json` / `apply-move` / `apply-waypoint`), and so
+the design is recorded before implementation per CLAUDE.md's "MCP Tool Sync"
+rule (design phase must state which tools are affected).
+
+| CLI command | MCP tool (planned) | Notes |
+|---|---|---|
+| `pcb check` | `pcb_check` (planned) | `.apcb`/`.afp`/`.astyle` parse + PCB DRC. `--scope <name>` (`t339.1`) overrides the `.aproj pcb_bindings{}` reverse-lookup explicitly; MCP mirrors it as an optional `scope` arg |
+| `pcb export-svg` | `pcb_export_svg` (planned) | Full Stage1-3 pipeline → SVG. Same `--scope`/`scope` handling as `pcb_check` |
+| `pcb route` | `pcb_route` (planned) | Autoroute; returns resolved trace polylines + `unrouted_nets`. Same `--scope`/`scope` handling |
+| `pcb layout --json` (planned, `TASK-P6-01`) | `pcb_get_layout` (planned) | New CLI subcommand mirroring `aelm layout --json`'s pattern for PCB: footprint/pad coordinates, traces, vias, DRC |
+| `pcb apply-move` (planned, `TASK-P6-01`) | `pcb_apply_move` (planned) | Placement rewrite — writes back to the **`.aelm` `pcb_place:`** hint (`.apcb` has no placement syntax, SPEC-02/`#239`), same "return modified source, never mutate input" contract as `apply_move` |
+| `pcb apply-waypoint` (planned, `TASK-P6-01`) | `pcb_apply_waypoint` (planned) | Trace `via (x, y)` waypoint move; `insert`/`delete` ops are designed but have no backing Rust function yet (`crates/aelm-pcb/src/reverse_sync.rs` today only implements `move`) — added to `TASK-P6-01`'s implementation scope |
+
+`pcb annotate` intentionally has no planned MCP tool (see §3) — the
+auto-placement write behavior does not fit the existing `apply_*`
+(explicit single operation) vs `suggest_*` (proposal-only) split, and it was
+judged out of Phase 1 scope during `TASK-P1-08`. Its CLI-only `--scope
+<name>` (`t339.9`) follows the same handling as `pcb check`/`export-svg`/
+`route` above: it restricts auto-placement to that scope's unplaced
+instances, and an unmatched scope reports `E_PCB_SCOPE_EMPTY` instead of
+writing anything back to the `.aelm` file.
+
 **Note on `render_svg`/`render_png` and partial routing failure (t286, t294)**:
 both wrap `aelm pipeline --stages render`, which can return a non-zero exit
 status while still writing a complete JSON envelope to stdout — this
@@ -180,10 +210,10 @@ the row does not itself close the gap.
 | `fields list` | No MCP tool dumps the fully-resolved (structural-cascade) field set for an instance | Not a hard gap: `get_module`/`parse` already surface `PartDef.fields`/`InstanceDef.fields` (the raw DSL declarations) via existing MCP tools; only the final resolved cascade (builtin -> part -> instance merge) has no MCP tool of its own |
 | `fields preview-drag` | Not a real gap — a dev/CI-only diagnostic tool (`t271` Phase A) that compares a field label's naive canvas-plane drag-preview position against `apply_field_label_move`'s actual committed position, to verify the `VSCode` drag-preview coordinate math in CI without a `VSCode`/WASM runtime; it has no circuit-design use case and is intentionally not exposed as an MCP tool | Documented here so `check-cli-mcp-parity.sh` does not flag it as a false-positive gap |
 | `lib update-symbol` | No MCP tool updates a `symbol {}` block's pins/label-anchor inside an existing `.alib` file; this is a local-file JSON-input operation that today only serves as the `VSCode` symbol editor's CLI backend | An MCP-only agent cannot update a library symbol's pin layout without shelling out |
-| `pcb check` | No MCP tool wraps PCB `.apcb`/`.afp`/`.astyle` parsing or PCB DRC (`aelm_pcb::run_pcb_drc`) | An MCP-only agent cannot validate a PCB board or footprint file — PCB support (BD-PCB) has zero MCP surface today (tracked as part of the PCB redesign v2 plan, SPEC-04/`TASK-P1-08`) |
-| `pcb export-svg` | No MCP tool renders a `.apcb` board to SVG | Same PCB-has-no-MCP-surface gap as `pcb check` |
-| `pcb route` | No MCP tool runs the PCB autorouter / prints resolved trace polylines | Same PCB-has-no-MCP-surface gap as `pcb check` |
-| `pcb annotate` | No MCP tool auto-places unplaced footprints (`pcb_place:` hints) | Same PCB-has-no-MCP-surface gap as `pcb check` |
+| `pcb check` | No MCP tool wraps PCB `.apcb`/`.afp`/`.astyle` parsing or PCB DRC (`aelm_pcb::run_pcb_drc`) yet | I/F design confirmed (§1a, `pcb_check`, `TASK-P1-08`); implementation is `TASK-P6-01`. Until then an MCP-only agent cannot validate a PCB board or footprint file |
+| `pcb export-svg` | No MCP tool renders a `.apcb` board to SVG yet | I/F design confirmed (§1a, `pcb_export_svg`, `TASK-P1-08`); implementation is `TASK-P6-01` |
+| `pcb route` | No MCP tool runs the PCB autorouter / prints resolved trace polylines yet | I/F design confirmed (§1a, `pcb_route`, `TASK-P1-08`); implementation is `TASK-P6-01` |
+| `pcb annotate` | No MCP tool auto-places unplaced footprints (`pcb_place:` hints) | Deliberately not planned — `TASK-P1-08` judged this out of Phase 1 scope: auto-placement write behavior does not fit the existing `apply_*` (explicit single operation) vs `suggest_*` (proposal-only) split. See §1a |
 | `pcb generate-bench-fixture` | Not a real gap — a dev/CI-only tool (`t337.1`, PCB redesign v2 §7.2 BENCH-01) that synthesizes a synthetic PCB benchmark fixture (`.aelm`/`.apcb`/`.afp` trio) for the PCB L6 perf-bench harness, mirroring the schematic-side `generate-bench-fixture`; it has no circuit-design use case and is intentionally not exposed as an MCP tool | Documented here so `check-cli-mcp-parity.sh` does not flag it as a false-positive gap |
 
 ## §4 GUI-only capabilities (no CLI/MCP equivalent)
