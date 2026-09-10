@@ -15,6 +15,7 @@ pub mod geometry;
 pub mod library;
 pub mod parse;
 pub mod parts;
+pub mod pcb;
 pub mod project;
 pub mod render;
 pub mod symbols;

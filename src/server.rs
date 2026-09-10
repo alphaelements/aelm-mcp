@@ -517,6 +517,22 @@ pub struct SimilarArgs {
     pub candidates: Vec<String>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PcbSyncStatusArgs {
+    /// `.apcb` board source text.
+    pub apcb: String,
+    /// Schematic `.aelm` source text the board is compared against.
+    pub aelm: String,
+    /// Optional `.afp` footprint source texts (repeat for multiple files).
+    #[serde(default)]
+    pub afp: Vec<String>,
+    /// PCB scope (`pcb: "<name>"` in the schematic) this board realises.
+    /// Restricts the board to that scope's instances. Omit to use the whole
+    /// module.
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
 // ── Tool router ─────────────────────────────────────────────────────────────
 
 #[tool_router]
@@ -973,6 +989,16 @@ impl AelmMcpServer {
         Parameters(a): Parameters<InstantiateModuleArgs>,
     ) -> CallToolResult {
         tools::library::instantiate_module(&a.instance, &a.definition, a.x, a.y, a.rotation)
+    }
+
+    #[tool(
+        description = "Read-only schematic <-> board synchronization status for a PCB board: added/removed/renamed schematic instances, board copper on an unknown net, and a changed default footprint. Never applies anything — report only."
+    )]
+    async fn pcb_sync_status(
+        &self,
+        Parameters(a): Parameters<PcbSyncStatusArgs>,
+    ) -> CallToolResult {
+        tools::pcb::pcb_sync_status(&self.cli, &a.apcb, &a.aelm, &a.afp, a.scope.as_deref()).await
     }
 }
 

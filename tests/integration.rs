@@ -2504,3 +2504,80 @@ async fn test_run_raw_with_library_dirs() {
     // Non-existent library dirs should not prevent parsing inline-def circuits.
     assert!(result.is_ok(), "library_dirs should be appended as flags");
 }
+
+// ── pcb_sync_status (t363.7.1, S1) ──────────────────────────────────────────
+
+const PCB_SYNC_APCB: &str =
+    "board \"sync\" {\n    from \"M\"\n    outline rect (0, 0) 50 30\n    trace sig F.Cu\n}\n";
+
+const PCB_SYNC_AELM_CLEAN: &str = r#"# aelm-version: 0.2.1
+part Resistor {
+    pins { a: passive @1  b: passive @2 }
+    symbol: resistor
+    footprints { default: "0603" }
+}
+module M {
+    ports { sig: passive inout }
+    instances {
+        R1: Resistor(value: 1k) pcb_place: (10mm, 10mm)
+        R2: Resistor(value: 1k) pcb_place: (30mm, 10mm)
+    }
+    connections {
+        R1.b -> sig
+        sig -> R2.a
+    }
+}
+"#;
+
+const PCB_SYNC_AELM_ADDED: &str = r#"# aelm-version: 0.2.1
+part Resistor {
+    pins { a: passive @1  b: passive @2 }
+    symbol: resistor
+    footprints { default: "0603" }
+}
+module M {
+    ports { sig: passive inout }
+    instances {
+        R1: Resistor(value: 1k) pcb_place: (10mm, 10mm)
+        R2: Resistor(value: 1k) pcb_place: (30mm, 10mm)
+        R3: Resistor(value: 1k)
+    }
+    connections {
+        R1.b -> sig
+        sig -> R2.a
+        R3.a -> sig
+    }
+}
+"#;
+
+#[tokio::test]
+async fn test_pcb_sync_status_clean_board_reports_in_sync() {
+    let r =
+        tools::pcb::pcb_sync_status(&cli(), PCB_SYNC_APCB, PCB_SYNC_AELM_CLEAN, &[], None).await;
+    assert!(is_success(&r), "clean board should report success");
+    let text = result_text(&r);
+    let value: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("not JSON: {e}: {text}"));
+    assert_eq!(value["in_sync"], true, "expected in_sync report: {text}");
+}
+
+#[tokio::test]
+async fn test_pcb_sync_status_added_instance_reports_unplaced() {
+    let r =
+        tools::pcb::pcb_sync_status(&cli(), PCB_SYNC_APCB, PCB_SYNC_AELM_ADDED, &[], None).await;
+    // The CLI exits 1 (out of sync) but `run_json` recovers the JSON from
+    // stdout regardless — the tool call itself should not surface as an
+    // MCP-level error since a diff is a normal, structured result.
+    let text = result_text(&r);
+    let value: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("not JSON: {e}: {text}"));
+    assert_eq!(
+        value["in_sync"], false,
+        "expected out-of-sync report: {text}"
+    );
+    let unplaced = value["unplaced"].as_array().expect("unplaced array");
+    assert!(
+        unplaced.iter().any(|u| u["designator"] == "R3"),
+        "R3 must be reported unplaced: {text}"
+    );
+}
