@@ -1492,6 +1492,37 @@ Boards that must stay physically separate should be linked with a
 
 Full spec: `wiki/Specification/BD-BlockDiagram.md` §14.4–§14.6.
 
+**`.aproj` `footprint_libraries {}`** registers extra directories searched
+for `.afp` footprint files (t363.6.1), independent of the schematic-side
+`libraries {}` block (which registers `use "..."` search paths for parts /
+modules):
+
+```
+project {
+    footprint_libraries {
+        extra: { path: "./footprints/extra" }
+    }
+}
+```
+
+Each entry uses the same content-neutral `PackageSource` shape as `libraries
+{}` (`path` / `git` / `package`). Footprint search order, highest precedence
+first, when a PCB command resolves `.afp` sources for a given `.apcb`:
+
+1. `--afp` explicit paths (CLI) / an explicit editor-supplied source
+2. `.aproj footprint_libraries {}` directories, in declaration order
+3. The `.apcb`'s own sibling directory `.afp` files
+4. `stdlib/footprints/` (embedded or filesystem, same resolution as
+   `stdlib/parts`)
+
+A footprint name declared in more than one resolved source is **not** a
+silent last-wins substitution: the highest-precedence source wins, and every
+later duplicate raises a `DRC-PCB-W003` warning naming both sources. `aelm pcb
+check`/`export-svg`/`route` run this resolution automatically whenever
+`--afp` is not supplied, so a project with a `footprint_libraries {}` entry
+(or none at all, falling through to stdlib) never needs to repeat `--afp` on
+every invocation.
+
 #### PCB (`.apcb`/`.afp`/`.astyle`) MCP tools — design confirmed, implementation pending (`TASK-P1-08`/`TASK-P6-01`)
 
 The PCB redesign v2 plan (SPEC-04, ref. `tmp/260901-03-pcb-redesign-spec.md`
