@@ -24,7 +24,7 @@ use tempfile::TempDir;
 use crate::cli_runner::AelmCli;
 use crate::error::CliError;
 
-use super::{error_result, json_result};
+use super::{error_result, json_result, svg_result};
 
 fn write_in(dir: &TempDir, name: &str, contents: &str) -> Result<std::path::PathBuf, CliError> {
     let path = dir.path().join(name);
@@ -94,5 +94,102 @@ pub async fn pcb_sync_status(
     match cli.run_json(&args, None).await {
         Ok(v) => json_result(&v),
         Err(e) => error_result(&e),
+    }
+}
+
+/// Write every `.afp` source in `afp` into `dir` as `footprint_{i}.afp`,
+/// returning their paths. Shared by the `footprints` tools below —
+/// `aelm pcb footprints *` (unlike `pcb status`/`check`) takes `--afp` file
+/// paths, not stdin, so every source text an MCP caller supplies must land
+/// on disk first (t363.6.4, L4).
+fn write_afp_sources(dir: &TempDir, afp: &[String]) -> Result<Vec<String>, CliError> {
+    let mut paths = Vec::with_capacity(afp.len());
+    for (i, src) in afp.iter().enumerate() {
+        let path = write_in(dir, &format!("footprint_{i}.afp"), src)?;
+        paths.push(path.to_string_lossy().into_owned());
+    }
+    Ok(paths)
+}
+
+/// `list_footprints` — enumerate every footprint resolved via the L1a search
+/// order (t363.6.4, L4).
+///
+/// CLI: `aelm pcb footprints list --json [--afp ...]`
+pub async fn list_footprints(cli: &AelmCli, afp: &[String]) -> CallToolResult {
+    let dir = match TempDir::new() {
+        Ok(d) => d,
+        Err(e) => return error_result(&CliError::Io(e)),
+    };
+    let afp_paths = match write_afp_sources(&dir, afp) {
+        Ok(p) => p,
+        Err(e) => return error_result(&e),
+    };
+
+    let mut args: Vec<&str> = vec!["pcb", "footprints", "list", "--json"];
+    for path in &afp_paths {
+        args.push("--afp");
+        args.push(path);
+    }
+
+    match cli.run_json(&args, None).await {
+        Ok(v) => json_result(&v),
+        Err(e) => error_result(&e),
+    }
+}
+
+/// `get_footprint_info` — pads / courtyard bbox / metadata for one footprint
+/// by name (t363.6.4, L4).
+///
+/// CLI: `aelm pcb footprints info <name> --json [--afp ...]`
+pub async fn get_footprint_info(cli: &AelmCli, name: &str, afp: &[String]) -> CallToolResult {
+    let dir = match TempDir::new() {
+        Ok(d) => d,
+        Err(e) => return error_result(&CliError::Io(e)),
+    };
+    let afp_paths = match write_afp_sources(&dir, afp) {
+        Ok(p) => p,
+        Err(e) => return error_result(&e),
+    };
+
+    let mut args: Vec<&str> = vec!["pcb", "footprints", "info", name, "--json"];
+    for path in &afp_paths {
+        args.push("--afp");
+        args.push(path);
+    }
+
+    match cli.run_json(&args, None).await {
+        Ok(v) => json_result(&v),
+        Err(e) => error_result(&e),
+    }
+}
+
+/// `render_footprint` — render one footprint (pads + silk + courtyard) to a
+/// standalone SVG (t363.6.4, L4).
+///
+/// CLI: `aelm pcb footprints render <name> -o <file.svg> [--afp ...]`
+pub async fn render_footprint(cli: &AelmCli, name: &str, afp: &[String]) -> CallToolResult {
+    let dir = match TempDir::new() {
+        Ok(d) => d,
+        Err(e) => return error_result(&CliError::Io(e)),
+    };
+    let afp_paths = match write_afp_sources(&dir, afp) {
+        Ok(p) => p,
+        Err(e) => return error_result(&e),
+    };
+    let out_path = dir.path().join("out.svg");
+    let out_str = out_path.to_string_lossy().into_owned();
+
+    let mut args: Vec<&str> = vec!["pcb", "footprints", "render", name, "-o", &out_str];
+    for path in &afp_paths {
+        args.push("--afp");
+        args.push(path);
+    }
+
+    if let Err(e) = cli.run_binary(&args, None).await {
+        return error_result(&e);
+    }
+    match std::fs::read_to_string(&out_path) {
+        Ok(svg) => svg_result(&svg),
+        Err(e) => error_result(&CliError::Io(e)),
     }
 }

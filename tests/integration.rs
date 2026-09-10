@@ -2581,3 +2581,98 @@ async fn test_pcb_sync_status_added_instance_reports_unplaced() {
         "R3 must be reported unplaced: {text}"
     );
 }
+
+// ── footprints (t363.6.4, L4) ────────────────────────────────────────────────
+
+const FOOTPRINT_0603_AFP: &str = r#"footprint "0603" {
+    package 0603
+
+    pad @1 smd at(-0.825, 0) rect(0.95, 0.95) layer F.Cu
+    pad @2 smd at( 0.825, 0) rect(0.95, 0.95) layer F.Cu
+
+    silk line (-0.5, -0.6) -> (-0.5, 0.6)
+    silk line ( 0.5, -0.6) -> ( 0.5, 0.6)
+
+    courtyard rect (-1.50, -0.85) 3.00 1.70
+
+    height 0.55
+}
+"#;
+
+const FOOTPRINT_SOIC8_AFP: &str = r#"footprint "SOIC-8" {
+    package SOIC-8
+
+    pad @1 smd at(-2.70,  1.905) rect(1.55, 0.60) layer F.Cu
+    pad @2 smd at(-2.70,  0.635) rect(1.55, 0.60) layer F.Cu
+    pad @3 smd at(-2.70, -0.635) rect(1.55, 0.60) layer F.Cu
+    pad @4 smd at(-2.70, -1.905) rect(1.55, 0.60) layer F.Cu
+    pad @5 smd at( 2.70, -1.905) rect(1.55, 0.60) layer F.Cu
+    pad @6 smd at( 2.70, -0.635) rect(1.55, 0.60) layer F.Cu
+    pad @7 smd at( 2.70,  0.635) rect(1.55, 0.60) layer F.Cu
+    pad @8 smd at( 2.70,  1.905) rect(1.55, 0.60) layer F.Cu
+
+    courtyard rect (-3.50, -2.70) 7.00 5.40
+
+    height 1.75
+}
+"#;
+
+#[tokio::test]
+async fn test_list_footprints_returns_footprints_from_supplied_afp() {
+    let r = tools::pcb::list_footprints(
+        &cli(),
+        &[
+            FOOTPRINT_0603_AFP.to_string(),
+            FOOTPRINT_SOIC8_AFP.to_string(),
+        ],
+    )
+    .await;
+    assert!(is_success(&r), "list_footprints should succeed: {r:?}");
+    let text = result_text(&r);
+    let value: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("not JSON: {e}: {text}"));
+    let footprints = value["data"]["footprints"]
+        .as_array()
+        .expect("footprints array");
+    let names: Vec<&str> = footprints
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["0603", "SOIC-8"]);
+}
+
+#[tokio::test]
+async fn test_get_footprint_info_reports_pads_and_bbox() {
+    let r = tools::pcb::get_footprint_info(&cli(), "0603", &[FOOTPRINT_0603_AFP.to_string()]).await;
+    assert!(is_success(&r), "get_footprint_info should succeed: {r:?}");
+    let text = result_text(&r);
+    let value: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("not JSON: {e}: {text}"));
+    let data = &value["data"];
+    assert_eq!(data["name"], "0603");
+    assert_eq!(data["pads"].as_array().expect("pads").len(), 2);
+    assert!(data["bbox"].is_object());
+}
+
+#[tokio::test]
+async fn test_get_footprint_info_unknown_name_reports_error() {
+    let r = tools::pcb::get_footprint_info(
+        &cli(),
+        "nonexistent_xyz",
+        &[FOOTPRINT_0603_AFP.to_string()],
+    )
+    .await;
+    assert!(
+        !is_success(&r),
+        "unknown footprint name should surface as an error result"
+    );
+}
+
+#[tokio::test]
+async fn test_render_footprint_returns_svg() {
+    let r =
+        tools::pcb::render_footprint(&cli(), "SOIC-8", &[FOOTPRINT_SOIC8_AFP.to_string()]).await;
+    assert!(is_success(&r), "render_footprint should succeed: {r:?}");
+    let text = result_text(&r);
+    assert!(text.contains("<svg"), "expected SVG text content: {text}");
+}

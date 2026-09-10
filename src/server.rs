@@ -533,6 +533,24 @@ pub struct PcbSyncStatusArgs {
     pub scope: Option<String>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ListFootprintsArgs {
+    /// `.afp` footprint source texts (repeat for multiple files). Omit to
+    /// resolve via the default search order (`.aproj footprint_libraries {}`
+    /// / stdlib).
+    #[serde(default)]
+    pub afp: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct FootprintInfoArgs {
+    /// Footprint name (`FootprintDef.name`, e.g. `"0603"`, `"SOIC-8"`).
+    pub name: String,
+    /// `.afp` footprint source texts (repeat for multiple files).
+    #[serde(default)]
+    pub afp: Vec<String>,
+}
+
 // ── Tool router ─────────────────────────────────────────────────────────────
 
 #[tool_router]
@@ -999,6 +1017,36 @@ impl AelmMcpServer {
         Parameters(a): Parameters<PcbSyncStatusArgs>,
     ) -> CallToolResult {
         tools::pcb::pcb_sync_status(&self.cli, &a.apcb, &a.aelm, &a.afp, a.scope.as_deref()).await
+    }
+
+    #[tool(
+        description = "List every PCB footprint resolved via the search order (--afp > .aproj footprint_libraries > stdlib)."
+    )]
+    async fn list_footprints(
+        &self,
+        Parameters(a): Parameters<ListFootprintsArgs>,
+    ) -> CallToolResult {
+        tools::pcb::list_footprints(&self.cli, &a.afp).await
+    }
+
+    #[tool(
+        description = "Get detailed information about a PCB footprint by name: pads, courtyard bounding box, overall bbox."
+    )]
+    async fn get_footprint_info(
+        &self,
+        Parameters(a): Parameters<FootprintInfoArgs>,
+    ) -> CallToolResult {
+        tools::pcb::get_footprint_info(&self.cli, &a.name, &a.afp).await
+    }
+
+    #[tool(
+        description = "Render a single PCB footprint (pads + silk + courtyard) to a standalone SVG image."
+    )]
+    async fn render_footprint(
+        &self,
+        Parameters(a): Parameters<FootprintInfoArgs>,
+    ) -> CallToolResult {
+        tools::pcb::render_footprint(&self.cli, &a.name, &a.afp).await
     }
 }
 

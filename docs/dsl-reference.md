@@ -1568,6 +1568,26 @@ no `from` fallback), and `W_PROJ_005` (`pcb_bindings` and `from` disagree;
 `pcb_bindings` wins). These codes are themselves still design-only (SPEC-01,
 implementation `TASK-P1-02`) as of this writing.
 
+#### Footprint (`.afp`) enumeration / inspection / render tools — implemented (`t363.6.4`, L4)
+
+Symmetric with the symbol-side `list_symbols` / `get_symbol_info` /
+`render_symbol` tools, but for `.afp` footprint definitions. All three take
+`.afp` **source text** (repeat `afp` for multiple sources) rather than file
+paths — the tool writes each source to a private per-call
+`tempfile::TempDir` before shelling out to the CLI, mirroring
+`pcb_sync_status`'s "source text in, structured JSON out" contract.
+
+| Tool | CLI equivalent | Summary |
+|---|---|---|
+| `list_footprints` | `aelm pcb footprints list --json` | Enumerate every footprint resolved via the L1a search order (`--afp` > `.aproj footprint_libraries {}` > sibling `.afp` > stdlib). Returns `{name, source_path, pad_count}[]`, in search order (first-declared wins on a name collision, not alphabetical) |
+| `get_footprint_info` | `aelm pcb footprints info <name> --json` | One footprint's `{name, pads: [{number, position, size, pad_type}], courtyard, bbox}` — `courtyard`/`bbox` are bounding boxes (`min_x`/`min_y`/`max_x`/`max_y`/`width`/`height`); `courtyard` is omitted when the footprint declares none |
+| `render_footprint` | `aelm pcb footprints render <name>` | Standalone SVG (pads + silk + courtyard) via `aelm_render::render_footprint_standalone` — no board, placement, or netlist context required. Returns SVG text plus an inline image, mirroring `render_symbol`'s response shape |
+
+An unresolved footprint `name` is a tool-error result (`isError: true`) with
+a human-readable message, not a silent empty response — matching
+`get_symbol_info`'s "no silent None" contract for an unknown symbol
+template name.
+
 ---
 
 ## §5.7 Groups (`.astyle` `groups {}`) and Promote
