@@ -230,8 +230,9 @@ commands one-for-one **except**:
 | Drag-select (marquee) → multi-select | No direct CLI/MCP call — `apply-create-group` takes an explicit `member_ids` list instead of a spatial selection |
 | Click-to-drill-down (`Drillable`) | No CLI/MCP call renders a drilled-down view directly; `render`/`render_svg` always render the full module. Drilling down is a WebView-only navigation concept, not a data mutation, so this is not classed as a mutation-parity gap |
 | Inline double-click edit (`Editable`, calc vars) | No CLI/MCP call edits a `calcs { VAR: var ... }` value in place — must hand-edit the `.aelm` source |
+| `aelm.openBoardForSchematic` / `aelm.openSchematicForBoard` (t363.7.3, S6) | N/A — GUI-only navigation. Both commands only open a second editor tab (`vscode.open`) for the sibling `.apcb`/`.aelm` the `.aproj pcb_bindings{}` reverse lookup resolves; they mutate no source (the `.apcb` scaffold write on `no_binding` reuses the same `write` gesture `aelm.exportSvg`/`aelm.exportPng` already have no MCP equivalent for — "save this generated content to a file the user picks"). An MCP-only agent already has the equivalent data lookup via `aelm_pcb::schematic_resolve` (surfaced through `pcb check`'s existing resolution diagnostics) and can pass any file path directly, so there is no headless "open an editor tab" concept worth exposing |
 
-These three are UI-navigation or spatial-selection conveniences without a
+These four are UI-navigation or spatial-selection conveniences without a
 `.aelm`/`.astyle` source mutation behind them (except inline edit, which
 is a real gap — editing a calc var's value has no `apply-*` command at
 all, CLI or MCP).
