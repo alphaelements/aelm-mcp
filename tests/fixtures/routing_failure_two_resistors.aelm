@@ -11,6 +11,30 @@ module Main {
     instances {
         U1: Resistor(value: 4.7k) place: (0, 0)
         C7: Resistor(value: 10k) place: (500, 500)
+        // Closed ring around C7 so its pin is structurally unreachable.
+        // Not a far-apart pair relying on the A* node budget: that
+        // premise depends on MAX_SEARCH_NODES and the heuristic weight,
+        // not on the circuit (t325.1.3).
+        W1: Resistor(value: 1k) place: (496, 497)
+        W2: Resistor(value: 1k) place: (496, 503)
+        W3: Resistor(value: 1k) place: (498, 497)
+        W4: Resistor(value: 1k) place: (498, 503)
+        W5: Resistor(value: 1k) place: (500, 497)
+        W6: Resistor(value: 1k) place: (500, 503)
+        W7: Resistor(value: 1k) place: (502, 497)
+        W8: Resistor(value: 1k) place: (502, 503)
+        W9: Resistor(value: 1k) place: (504, 497)
+        W10: Resistor(value: 1k) place: (504, 503)
+        W11: Resistor(value: 1k) place: (496, 498)
+        W12: Resistor(value: 1k) place: (504, 498)
+        W13: Resistor(value: 1k) place: (496, 499)
+        W14: Resistor(value: 1k) place: (504, 499)
+        W15: Resistor(value: 1k) place: (496, 500)
+        W16: Resistor(value: 1k) place: (504, 500)
+        W17: Resistor(value: 1k) place: (496, 501)
+        W18: Resistor(value: 1k) place: (504, 501)
+        W19: Resistor(value: 1k) place: (496, 502)
+        W20: Resistor(value: 1k) place: (504, 502)
     }
     connections {
         U1.p2 -> C7.p1
