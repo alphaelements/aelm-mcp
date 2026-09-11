@@ -9,11 +9,13 @@ pub mod decoupling_cluster;
 pub mod docs;
 pub mod edit;
 pub mod examples;
+pub mod fields;
 pub mod generate;
 pub mod geometry;
 pub mod library;
 pub mod parse;
 pub mod parts;
+pub mod pcb;
 pub mod project;
 pub mod render;
 pub mod symbols;
@@ -30,6 +32,13 @@ use crate::error::CliError;
 pub fn json_result(value: &Value) -> CallToolResult {
     let text = serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string());
     CallToolResult::success(vec![Content::text(text)])
+}
+
+/// Wrap plain text (e.g. a CSV export) as a single text content tool result,
+/// with no image content — unlike [`svg_result`], the payload here has no
+/// renderable-image representation.
+pub fn text_result(text: &str) -> CallToolResult {
+    CallToolResult::success(vec![Content::text(text.to_string())])
 }
 
 /// Convert a [`CliError`] into a tool error result (isError = true), never a

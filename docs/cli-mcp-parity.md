@@ -84,7 +84,42 @@ which is what must be compared against the CLI's exit-code-derived
 | `lib search` (with `--kind module`) | `search_modules` | Local catalog only; read-only |
 | `lib info` (with `--kind module`) | `get_module` | Local catalog only; includes definition and dependency metadata |
 | `lib suggest-pins` | `suggest_symbol_pins` | SVG pin candidate suggestion; returns vertices and edge midpoints with recommended directions |
-| `fields set` | `set_field_display` | `t255` §6.1/§7.2 — sets `visible`/`offset`/`anchor`/... on one instance's `fields {}` entry (reverse-sync); N-03: sole entry point, no separate visibility-only tool |
+| `fields set` | `set_field_display` | `t255` §6.1/§7.2 — sets `visible`/`offset`/`anchor`/... on one instance's `fields {}` entry (reverse-sync); N-03: sole entry point, no separate visibility-only tool. `t270.1` adds `auto_avoid_collision` (CLI `--auto-avoid-collision`, default `false`): when `true`, `props.offset` seeds the BD-FieldDisplay §9.2 candidate search and the best candidate is written instead |
+| `fields suggest` | `suggest_field_placement` | BD-FieldDisplay §9.2 (`t270.1`) — ranked collision-avoiding `offset` candidates for one field label. Read-only; returns `{offset, anchor, conflict_count, conflicts}` per candidate plus an `outcome` string that always states what the search found (including "no collision-free placement exists"). `offset` is in grid units and feeds `set_field_display`'s `props.offset` directly |
+
+### §1a PCB (`pcb_check`/`pcb_export_svg`/`pcb_route`/`pcb_extract_cpl`/`pcb_get_layout`/`pcb_apply_move`/`pcb_apply_waypoint` implemented `t363.8.1`/`t363.8.4`/`t363.8.2`/`t363.8.3` — `t339.7`)
+
+I/F design confirmed by the PCB redesign v2 plan (SPEC-04 / ARCH-13, ref.
+`tmp/260905-01-pcb-undo-mcp-if-design.md`, `tmp/260901-03-pcb-redesign-spec.md`
+§4.4). `pcb_check`/`pcb_export_svg`/`pcb_route` (M1, `t363.8.1`),
+`pcb_extract_cpl` (M4, `t363.8.4`), `pcb_get_layout` (`t363.8.2`, P1-08
+§2.5), and `pcb_apply_move`/`pcb_apply_waypoint` (`t363.8.3`, P1-08 §2.6/§2.7)
+are all `#[tool(...)]`-annotated in `server.rs`. Every row in this table is
+now implemented on both the CLI and MCP side.
+
+| CLI command | MCP tool | Notes |
+|---|---|---|
+| `pcb check` (implemented, `t363.8.1` M1) | `pcb_check` (implemented) | `.apcb`/`.afp`/`.astyle` parse + PCB DRC. Returns `JsonEnvelope<PcbCheckData>` (`board_name`/`footprint_count`/`trace_count`/`diagnostics`). `scope` (CLI `--scope`, `t339.1`) overrides the `.aproj pcb_bindings{}` reverse-lookup explicitly. MCP adds `apcb_source` (required) + optional `aproj_source`: when `aproj_source` is supplied, its `pcb_bindings{}`/`sheets{}` entries must reference the tool's fixed temp-file names (`"board.apcb"`/`"schematic.aelm"`) — see `pcb.rs::write_pcb_inputs` doc comment. `aelm_source` is written to disk either way but is only passed as an explicit `--aelm` when `aproj_source` is absent, so the `.aproj` reverse lookup (including its `E_PROJ_004` ambiguous-binding error) is not silently bypassed |
+| `pcb export-svg` (implemented, `t363.8.1` M1) | `pcb_export_svg` (implemented) | Full Stage1-3 pipeline → SVG. Same `apcb_source`/`aproj_source`/`scope` handling as `pcb_check`. No `theme` arg — `aelm pcb export-svg` has no `--theme` flag and always renders on a dark background |
+| `pcb route` (implemented, `t363.8.1` M1) | `pcb_route` (implemented) | Autoroute; returns `JsonEnvelope<PcbRouteData>` (`traces[]` with `net`/`layer`/`width`/`points`, `unrouted_nets[]`, `diagnostics`). Same `apcb_source`/`aproj_source`/`scope` handling as `pcb_check` |
+| `pcb export-cpl` (implemented, `t363.8.4` M4) | `pcb_extract_cpl` (implemented) | CPL (component placement list) CSV for pick-and-place: `designator,footprint,x,y,side,rotation`, sorted by designator (`aelm_pcb::extract_cpl`). A placement that fails to resolve (unknown footprint/base) is never a CSV row — it is reported via `artifact.placement_errors` (CLI: non-zero exit + stderr text; MCP: the same stderr text appended after a `--- diagnostics ---` marker, since the CLI still writes the partial CSV to disk before returning that error) |
+| `pcb layout --json` (implemented, `t363.8.2` P1-08 §2.5) | `pcb_get_layout` (implemented) | Full board layout artifact: `footprints[]` (`designator`/`x`/`y`/`side`/`rotation`/`pads[]`, each pad's `number`/`x`/`y`/`net`/`layer`), `traces[]` (`net`/`layer`/`polyline`), `vias[]` (`name`/`net`/`x`/`y`/`drill`/`dia`/`layer_range`), `board_bounds` (`min_x`/`min_y`/`max_x`/`max_y`). JSON is the only output mode (no human-readable rendering, unlike `check`/`route`/`status`). Same `apcb_source`/`aproj_source`/`scope` handling as `pcb_check` |
+| `pcb apply-move` (implemented, `t363.8.3`) | `pcb_apply_move` (implemented) | Placement rewrite — writes back to the **`.aelm` `pcb_place:`** hint (`.apcb` has no placement syntax, SPEC-02/`#239`), same "return modified source, never mutate input" contract as `apply_move`. `aelm pcb apply-move <designator> [<schematic.aelm>] [--stdin] --old-x <mm> --old-y <mm> --x <mm> --y <mm> [-o <file>]`; MCP takes `aelm_source` (required, source text) + `designator`/`old_x`/`old_y`/`x`/`y` |
+| `pcb apply-waypoint` (implemented, `t363.8.3`) | `pcb_apply_waypoint` (implemented) | Move/insert/delete a trace's `via (x, y)` waypoint in `.apcb` (`aelm_pcb::apply_pcb_trace_waypoint_{move,insert,delete}_ordinal`, `crates/aelm-pcb/src/reverse_sync.rs`). `trace_ordinal` (0-based, source order, default `0`) disambiguates which `trace <net> <layer>` occurrence to edit when two or more traces share the same net + layer. `aelm pcb apply-waypoint <net> <layer> <move\|insert\|delete> [<board.apcb>] [--stdin] --index <n> [--x <mm> --y <mm>] [--trace-ordinal <n>] [-o <file>]`; MCP takes `apcb_source` (required, source text) + `net`/`layer`/`op`/`index`/`x`/`y`/`trace_ordinal`. Errors carry a stable diagnostic code (`E_PCB_TRACE_NOT_FOUND` / `E_PCB_WAYPOINT_NOT_FOUND`, `ApcbSyncError::code()`) surfaced via CLI stderr and MCP's error text |
+| `pcb status` (implemented, `t363.7.1` S1) | `pcb_sync_status` (implemented) | Read-only schematic ↔ board synchronization report (`unplaced`/`board_only`/`unknown_nets`/`footprint_changed`/`ratsnest_delta`/`rename_suggestions`), never applies anything. MCP args take `.apcb`/`.aelm`/`.afp` **source text** (unlike the CLI, which takes file paths) — the tool writes them to a private per-call `tempfile::TempDir` before shelling out, same "return structured JSON, never mutate input" contract as the other `*_status`-shaped tools. Exit code 1 (out of sync) is recovered as a normal `Ok` JSON result via `AelmCli::run_json`'s existing non-zero-exit recovery path, matching `check`/`validate` |
+| `pcb footprints` (implemented, `t363.6.4` L4) | see below | Command group (`aelm pcb footprints --help`); the three leaf subcommands below are the actual invocable commands |
+| `pcb footprints list` (implemented, `t363.6.4` L4) | `list_footprints` (implemented) | Enumerate every footprint resolved via the L1a search order (`--afp` > `.aproj footprint_libraries {}` > sibling `.afp` > stdlib). MCP `afp` arg takes `.afp` **source text** (repeat for multiple), written to a private `tempfile::TempDir` before shelling out to `aelm pcb footprints list --json`, mirroring `pcb_sync_status`'s contract |
+| `pcb footprints info <name>` (implemented, `t363.6.4` L4) | `get_footprint_info` (implemented) | Pads / courtyard bounding box / overall bbox for one footprint by name. Same `afp` source-text handling as `list_footprints` |
+| `pcb footprints render <name>` (implemented, `t363.6.4` L4) | `render_footprint` (implemented) | Standalone SVG (pads + silk + courtyard), no board/placement context required (`aelm_render::render_footprint_standalone`). Returns SVG text + inline image content, mirroring `render_symbol` |
+
+`pcb annotate` intentionally has no planned MCP tool (see §3) — the
+auto-placement write behavior does not fit the existing `apply_*`
+(explicit single operation) vs `suggest_*` (proposal-only) split, and it was
+judged out of Phase 1 scope during `TASK-P1-08`. Its CLI-only `--scope
+<name>` (`t339.9`) follows the same handling as `pcb check`/`export-svg`/
+`route` above: it restricts auto-placement to that scope's unplaced
+instances, and an unmatched scope reports `E_PCB_SCOPE_EMPTY` instead of
+writing anything back to the `.aelm` file.
 
 **Note on `render_svg`/`render_png` and partial routing failure (t286, t294)**:
 both wrap `aelm pipeline --stages render`, which can return a non-zero exit
@@ -179,6 +214,8 @@ the row does not itself close the gap.
 | `fields list` | No MCP tool dumps the fully-resolved (structural-cascade) field set for an instance | Not a hard gap: `get_module`/`parse` already surface `PartDef.fields`/`InstanceDef.fields` (the raw DSL declarations) via existing MCP tools; only the final resolved cascade (builtin -> part -> instance merge) has no MCP tool of its own |
 | `fields preview-drag` | Not a real gap — a dev/CI-only diagnostic tool (`t271` Phase A) that compares a field label's naive canvas-plane drag-preview position against `apply_field_label_move`'s actual committed position, to verify the `VSCode` drag-preview coordinate math in CI without a `VSCode`/WASM runtime; it has no circuit-design use case and is intentionally not exposed as an MCP tool | Documented here so `check-cli-mcp-parity.sh` does not flag it as a false-positive gap |
 | `lib update-symbol` | No MCP tool updates a `symbol {}` block's pins/label-anchor inside an existing `.alib` file; this is a local-file JSON-input operation that today only serves as the `VSCode` symbol editor's CLI backend | An MCP-only agent cannot update a library symbol's pin layout without shelling out |
+| `pcb annotate` | No MCP tool auto-places unplaced footprints (`pcb_place:` hints) | Deliberately not planned — `TASK-P1-08` judged this out of Phase 1 scope: auto-placement write behavior does not fit the existing `apply_*` (explicit single operation) vs `suggest_*` (proposal-only) split. See §1a |
+| `pcb generate-bench-fixture` | Not a real gap — a dev/CI-only tool (`t337.1`, PCB redesign v2 §7.2 BENCH-01) that synthesizes a synthetic PCB benchmark fixture (`.aelm`/`.apcb`/`.afp` trio) for the PCB L6 perf-bench harness, mirroring the schematic-side `generate-bench-fixture`; it has no circuit-design use case and is intentionally not exposed as an MCP tool | Documented here so `check-cli-mcp-parity.sh` does not flag it as a false-positive gap |
 
 ## §4 GUI-only capabilities (no CLI/MCP equivalent)
 
@@ -193,8 +230,9 @@ commands one-for-one **except**:
 | Drag-select (marquee) → multi-select | No direct CLI/MCP call — `apply-create-group` takes an explicit `member_ids` list instead of a spatial selection |
 | Click-to-drill-down (`Drillable`) | No CLI/MCP call renders a drilled-down view directly; `render`/`render_svg` always render the full module. Drilling down is a WebView-only navigation concept, not a data mutation, so this is not classed as a mutation-parity gap |
 | Inline double-click edit (`Editable`, calc vars) | No CLI/MCP call edits a `calcs { VAR: var ... }` value in place — must hand-edit the `.aelm` source |
+| `aelm.openBoardForSchematic` / `aelm.openSchematicForBoard` (t363.7.3, S6) | N/A — GUI-only navigation. Both commands only open a second editor tab (`vscode.open`) for the sibling `.apcb`/`.aelm` the `.aproj pcb_bindings{}` reverse lookup resolves; they mutate no source (the `.apcb` scaffold write on `no_binding` reuses the same `write` gesture `aelm.exportSvg`/`aelm.exportPng` already have no MCP equivalent for — "save this generated content to a file the user picks"). An MCP-only agent already has the equivalent data lookup via `aelm_pcb::schematic_resolve` (surfaced through `pcb check`'s existing resolution diagnostics) and can pass any file path directly, so there is no headless "open an editor tab" concept worth exposing |
 
-These three are UI-navigation or spatial-selection conveniences without a
+These four are UI-navigation or spatial-selection conveniences without a
 `.aelm`/`.astyle` source mutation behind them (except inline edit, which
 is a real gap — editing a calc var's value has no `apply-*` command at
 all, CLI or MCP).

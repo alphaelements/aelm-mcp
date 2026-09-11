@@ -260,6 +260,30 @@ pub struct SetFieldDisplayArgs {
     pub field: String,
     /// Properties to set on the field's `fields {}` entry.
     pub props: FieldDisplayPropsArgs,
+    /// Replace `props.offset` with the best collision-avoiding candidate the
+    /// `suggest_field_placement` search finds, instead of writing the given
+    /// offset verbatim (BD-FieldDisplay §9.3). Defaults to `false`; omitting
+    /// it reproduces the pre-§9.3 behavior exactly.
+    #[serde(default)]
+    pub auto_avoid_collision: Option<bool>,
+}
+
+/// `suggest_field_placement` arguments. Mirrors [`SetFieldDisplayArgs`]'s
+/// first three fields exactly (`source`/`instance`/`field`) so an agent can
+/// chain suggest -> set without reshaping its arguments.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SuggestFieldPlacementArgs {
+    /// Aelm circuit source (`.aelm` text).
+    pub source: String,
+    /// Instance name (e.g. `R1`).
+    pub instance: String,
+    /// Field ID (`mpn`, `rating`, `value`, ...).
+    pub field: String,
+    /// How many top-ranked candidates to return (default 3). Controls the
+    /// returned count only — the search range is fixed, so raising this does
+    /// not slow the search down.
+    #[serde(default)]
+    pub candidates: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -493,6 +517,253 @@ pub struct SimilarArgs {
     pub candidates: Vec<String>,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PcbSyncStatusArgs {
+    /// `.apcb` board source text.
+    pub apcb: String,
+    /// Schematic `.aelm` source text the board is compared against.
+    pub aelm: String,
+    /// Optional `.afp` footprint source texts (repeat for multiple files).
+    #[serde(default)]
+    pub afp: Vec<String>,
+    /// PCB scope (`pcb: "<name>"` in the schematic) this board realises.
+    /// Restricts the board to that scope's instances. Omit to use the whole
+    /// module.
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ListFootprintsArgs {
+    /// `.afp` footprint source texts (repeat for multiple files). Omit to
+    /// resolve via the default search order (`.aproj footprint_libraries {}`
+    /// / stdlib).
+    #[serde(default)]
+    pub afp: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct FootprintInfoArgs {
+    /// Footprint name (`FootprintDef.name`, e.g. `"0603"`, `"SOIC-8"`).
+    pub name: String,
+    /// `.afp` footprint source texts (repeat for multiple files).
+    #[serde(default)]
+    pub afp: Vec<String>,
+}
+
+/// Shared PCB input arguments for `pcb_check` / `pcb_export_svg` /
+/// `pcb_route` (t363.8.1, M1).
+///
+/// `apcb_source` is required — it is the `.apcb` board every one of these
+/// tools operates on. `aproj_source` is an optional scope-resolution aid:
+/// when supplied, its `pcb_bindings{}`/`sheets{}` entries must reference the
+/// fixed temp-file names these tools always write to (`"board.apcb"` for
+/// the board, `"schematic.aelm"` for `aelm_source`), and resolution goes
+/// through the `.aproj` reverse lookup instead of an explicit `--aelm`
+/// override. When `aproj_source`'s `pcb_bindings{}` has more than one entry
+/// matching `"board.apcb"` and no `scope` is given, resolution errors
+/// (`E_PROJ_004`) rather than silently picking one.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PcbCheckArgs {
+    /// `.apcb` board source text.
+    pub apcb_source: String,
+    /// Optional `.aproj` project source text for `pcb_bindings{}` scope
+    /// resolution (see this struct's own doc comment for the naming
+    /// contract this relies on).
+    #[serde(default)]
+    pub aproj_source: Option<String>,
+    /// PCB scope (`pcb_bindings{}` entry name) overriding the reverse
+    /// lookup. Required when `aproj_source` declares more than one
+    /// `pcb_bindings{}` entry for this board.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// Optional `.afp` footprint source texts (repeat for multiple files).
+    #[serde(default)]
+    pub afp: Vec<String>,
+    /// Optional schematic `.aelm` source text for net-aware PCB DRC.
+    #[serde(default)]
+    pub aelm_source: Option<String>,
+    /// Optional `.astyle` stylesheet source text (zone/DRC/net-class
+    /// cascade).
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PcbExportSvgArgs {
+    /// `.apcb` board source text.
+    pub apcb_source: String,
+    /// Optional `.aproj` project source text for `pcb_bindings{}` scope
+    /// resolution (see [`PcbCheckArgs`]'s doc comment for the naming
+    /// contract).
+    #[serde(default)]
+    pub aproj_source: Option<String>,
+    /// PCB scope (`pcb_bindings{}` entry name) overriding the reverse
+    /// lookup.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// Optional `.afp` footprint source texts (repeat for multiple files).
+    #[serde(default)]
+    pub afp: Vec<String>,
+    /// Optional schematic `.aelm` source text (enables ratsnest and
+    /// net-aware autoroute).
+    #[serde(default)]
+    pub aelm_source: Option<String>,
+    /// Optional `.astyle` stylesheet source text driving zone-fill /
+    /// net-class settings.
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PcbRouteArgs {
+    /// `.apcb` board source text.
+    pub apcb_source: String,
+    /// Optional `.aproj` project source text for `pcb_bindings{}` scope
+    /// resolution (see [`PcbCheckArgs`]'s doc comment for the naming
+    /// contract).
+    #[serde(default)]
+    pub aproj_source: Option<String>,
+    /// PCB scope (`pcb_bindings{}` entry name) overriding the reverse
+    /// lookup.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// Optional `.afp` footprint source texts (repeat for multiple files).
+    #[serde(default)]
+    pub afp: Vec<String>,
+    /// Optional schematic `.aelm` source text (enables net-aware autoroute
+    /// and ratsnest-derived endpoints).
+    #[serde(default)]
+    pub aelm_source: Option<String>,
+    /// Optional `.astyle` stylesheet source text driving net-class trace
+    /// widths / clearances.
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PcbGetLayoutArgs {
+    /// `.apcb` board source text.
+    pub apcb_source: String,
+    /// Optional `.aproj` project source text for `pcb_bindings{}` scope
+    /// resolution (see [`PcbCheckArgs`]'s doc comment for the naming
+    /// contract).
+    #[serde(default)]
+    pub aproj_source: Option<String>,
+    /// PCB scope (`pcb_bindings{}` entry name) overriding the reverse
+    /// lookup.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// Optional `.afp` footprint source texts (repeat for multiple files).
+    #[serde(default)]
+    pub afp: Vec<String>,
+    /// Optional schematic `.aelm` source text (enables net-aware autoroute
+    /// and ratsnest-derived endpoints).
+    #[serde(default)]
+    pub aelm_source: Option<String>,
+    /// Optional `.astyle` stylesheet source text driving net-class trace
+    /// widths / clearances.
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PcbExtractCplArgs {
+    /// `.apcb` board source text.
+    pub apcb_source: String,
+    /// Optional `.aproj` project source text for `pcb_bindings{}` scope
+    /// resolution (see [`PcbCheckArgs`]'s doc comment for the naming
+    /// contract).
+    #[serde(default)]
+    pub aproj_source: Option<String>,
+    /// PCB scope (`pcb_bindings{}` entry name) overriding the reverse
+    /// lookup.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// Optional `.afp` footprint source texts (repeat for multiple files).
+    #[serde(default)]
+    pub afp: Vec<String>,
+    /// Optional schematic `.aelm` source text.
+    #[serde(default)]
+    pub aelm_source: Option<String>,
+    /// Optional `.astyle` stylesheet source text.
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PcbApplyMoveArgs {
+    /// `.aelm` schematic source text to rewrite. PCB placement is owned by
+    /// the schematic (`#239`/SPEC-02) — this tool never touches a `.apcb`
+    /// board source.
+    pub aelm_source: String,
+    /// Footprint designator to move (e.g. `"R1"`).
+    pub designator: String,
+    /// Footprint's current absolute board X (mm) — needed to shift a
+    /// relative `pcb_place:` offset by the move delta.
+    pub old_x: f64,
+    /// Footprint's current absolute board Y (mm).
+    pub old_y: f64,
+    /// New absolute board X (mm).
+    pub x: f64,
+    /// New absolute board Y (mm).
+    pub y: f64,
+}
+
+/// `aelm pcb apply-waypoint`'s edit operation, mirroring the CLI's
+/// `PcbWaypointOp` value enum.
+#[derive(Debug, Clone, Copy, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PcbWaypointOpArg {
+    Move,
+    Insert,
+    Delete,
+}
+
+impl PcbWaypointOpArg {
+    fn as_cli_str(self) -> &'static str {
+        match self {
+            Self::Move => "move",
+            Self::Insert => "insert",
+            Self::Delete => "delete",
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PcbApplyWaypointArgs {
+    /// `.apcb` board source text to rewrite.
+    pub apcb_source: String,
+    /// Trace net name.
+    pub net: String,
+    /// Trace copper layer (e.g. `"F.Cu"`).
+    pub layer: String,
+    /// Waypoint edit: `move` (rewrite `index`'s coordinates), `insert` (add a
+    /// new `x`/`y` waypoint before `index`, or append when `index` equals the
+    /// trace's current waypoint count), or `delete` (remove `index`, ignoring
+    /// `x`/`y`).
+    pub op: PcbWaypointOpArg,
+    /// 0-based waypoint index (source order).
+    pub index: usize,
+    /// New/inserted waypoint X (mm). Ignored by `delete`.
+    #[serde(default)]
+    pub x: f64,
+    /// New/inserted waypoint Y (mm). Ignored by `delete`.
+    #[serde(default)]
+    pub y: f64,
+    /// Which `trace <net> <layer>` occurrence to edit (0-based, source order)
+    /// when two or more traces share the same net + layer.
+    #[serde(default)]
+    pub trace_ordinal: usize,
+}
+
 // ── Tool router ─────────────────────────────────────────────────────────────
 
 #[tool_router]
@@ -674,7 +945,7 @@ impl AelmMcpServer {
     }
 
     #[tool(
-        description = "Set field display properties (visible, offset, anchor, font, color, format) on one instance's `fields {}` entry. This is the sole entry point for field visibility too — pass `{ \"visible\": true }` in `props`. Returns modified source."
+        description = "Set field display properties (visible, offset, anchor, font, color, format) on one instance's `fields {}` entry. This is the sole entry point for field visibility too — pass `{ \"visible\": true }` in `props`. Set `auto_avoid_collision: true` to replace `props.offset` with the best collision-avoiding candidate (default false). Returns modified source."
     )]
     async fn set_field_display(
         &self,
@@ -694,6 +965,24 @@ impl AelmMcpServer {
             a.props.rotation,
             a.props.color.as_deref(),
             a.props.format.as_deref(),
+            a.auto_avoid_collision.unwrap_or(false),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Suggest collision-avoiding `offset` candidates for one instance field label, ranked best-first (fewest conflicts, then nearest to the current position). Read-only. Each candidate carries `{offset, anchor, conflict_count, conflicts}`; `offset` is in grid units and can be passed straight to `set_field_display`'s `props.offset`. `outcome` always states what the search found, including when no collision-free placement exists."
+    )]
+    async fn suggest_field_placement(
+        &self,
+        Parameters(a): Parameters<SuggestFieldPlacementArgs>,
+    ) -> CallToolResult {
+        tools::fields::suggest_field_placement(
+            &self.cli,
+            &a.source,
+            &a.instance,
+            &a.field,
+            a.candidates,
         )
         .await
     }
@@ -931,6 +1220,166 @@ impl AelmMcpServer {
         Parameters(a): Parameters<InstantiateModuleArgs>,
     ) -> CallToolResult {
         tools::library::instantiate_module(&a.instance, &a.definition, a.x, a.y, a.rotation)
+    }
+
+    #[tool(
+        description = "Read-only schematic <-> board synchronization status for a PCB board: added/removed/renamed schematic instances, board copper on an unknown net, and a changed default footprint. Never applies anything — report only."
+    )]
+    async fn pcb_sync_status(
+        &self,
+        Parameters(a): Parameters<PcbSyncStatusArgs>,
+    ) -> CallToolResult {
+        tools::pcb::pcb_sync_status(&self.cli, &a.apcb, &a.aelm, &a.afp, a.scope.as_deref()).await
+    }
+
+    #[tool(
+        description = "List every PCB footprint resolved via the search order (--afp > .aproj footprint_libraries > stdlib)."
+    )]
+    async fn list_footprints(
+        &self,
+        Parameters(a): Parameters<ListFootprintsArgs>,
+    ) -> CallToolResult {
+        tools::pcb::list_footprints(&self.cli, &a.afp).await
+    }
+
+    #[tool(
+        description = "Get detailed information about a PCB footprint by name: pads, courtyard bounding box, overall bbox."
+    )]
+    async fn get_footprint_info(
+        &self,
+        Parameters(a): Parameters<FootprintInfoArgs>,
+    ) -> CallToolResult {
+        tools::pcb::get_footprint_info(&self.cli, &a.name, &a.afp).await
+    }
+
+    #[tool(
+        description = "Render a single PCB footprint (pads + silk + courtyard) to a standalone SVG image."
+    )]
+    async fn render_footprint(
+        &self,
+        Parameters(a): Parameters<FootprintInfoArgs>,
+    ) -> CallToolResult {
+        tools::pcb::render_footprint(&self.cli, &a.name, &a.afp).await
+    }
+
+    #[tool(
+        description = "Parse and validate a PCB board (.apcb): DRC diagnostics plus board name, footprint count, and trace count."
+    )]
+    async fn pcb_check(&self, Parameters(a): Parameters<PcbCheckArgs>) -> CallToolResult {
+        tools::pcb::pcb_check(
+            &self.cli,
+            Some(&a.apcb_source),
+            a.aproj_source.as_deref(),
+            a.scope.as_deref(),
+            &a.afp,
+            a.aelm_source.as_deref(),
+            a.astyle_source.as_deref(),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Render a PCB board (.apcb) to an SVG image via the full Stage1-3 pipeline (identical to what the VS Code PCB editor draws)."
+    )]
+    async fn pcb_export_svg(&self, Parameters(a): Parameters<PcbExportSvgArgs>) -> CallToolResult {
+        tools::pcb::pcb_export_svg(
+            &self.cli,
+            Some(&a.apcb_source),
+            a.aproj_source.as_deref(),
+            a.scope.as_deref(),
+            &a.afp,
+            a.aelm_source.as_deref(),
+            a.astyle_source.as_deref(),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Autoroute a PCB board (.apcb) and return each trace's resolved polyline plus unrouted nets."
+    )]
+    async fn pcb_route(&self, Parameters(a): Parameters<PcbRouteArgs>) -> CallToolResult {
+        tools::pcb::pcb_route(
+            &self.cli,
+            Some(&a.apcb_source),
+            a.aproj_source.as_deref(),
+            a.scope.as_deref(),
+            &a.afp,
+            a.aelm_source.as_deref(),
+            a.astyle_source.as_deref(),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Dump the full PCB layout artifact as JSON: every placed footprint (with world-space pads), every resolved trace polyline, every via, and the board's bounding box."
+    )]
+    async fn pcb_get_layout(&self, Parameters(a): Parameters<PcbGetLayoutArgs>) -> CallToolResult {
+        tools::pcb::pcb_get_layout(
+            &self.cli,
+            Some(&a.apcb_source),
+            a.aproj_source.as_deref(),
+            a.scope.as_deref(),
+            &a.afp,
+            a.aelm_source.as_deref(),
+            a.astyle_source.as_deref(),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Export a CPL (component placement list) CSV for pick-and-place from a PCB board: designator,footprint,x,y,side,rotation, sorted by designator."
+    )]
+    async fn pcb_extract_cpl(
+        &self,
+        Parameters(a): Parameters<PcbExtractCplArgs>,
+    ) -> CallToolResult {
+        tools::pcb::pcb_extract_cpl(
+            &self.cli,
+            Some(&a.apcb_source),
+            a.aproj_source.as_deref(),
+            a.scope.as_deref(),
+            &a.afp,
+            a.aelm_source.as_deref(),
+            a.astyle_source.as_deref(),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Move a PCB footprint by rewriting its pcb_place: hint in the .aelm schematic source. PCB placement is owned by the schematic, not the board (.apcb has no placement syntax) — this tool never touches a .apcb source. Returns the rewritten .aelm; the input is never mutated."
+    )]
+    async fn pcb_apply_move(&self, Parameters(a): Parameters<PcbApplyMoveArgs>) -> CallToolResult {
+        tools::pcb::pcb_apply_move(
+            &self.cli,
+            &a.aelm_source,
+            &a.designator,
+            a.old_x,
+            a.old_y,
+            a.x,
+            a.y,
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Move, insert, or delete one via (x, y) waypoint of a guided trace in a PCB board (.apcb) source. Traces remain .apcb-owned (only placement moved to .aelm). trace_ordinal disambiguates which trace <net> <layer> occurrence to edit when two or more traces share the same net + layer."
+    )]
+    async fn pcb_apply_waypoint(
+        &self,
+        Parameters(a): Parameters<PcbApplyWaypointArgs>,
+    ) -> CallToolResult {
+        tools::pcb::pcb_apply_waypoint(
+            &self.cli,
+            &a.apcb_source,
+            &a.net,
+            &a.layer,
+            a.op.as_cli_str(),
+            a.index,
+            a.x,
+            a.y,
+            a.trace_ordinal,
+        )
+        .await
     }
 }
 

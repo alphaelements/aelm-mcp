@@ -245,7 +245,7 @@ floating labels. Each member keeps its own visible net label.
   (a filled dot would falsely assert the members are electrically joined).
   A real `mode: bus` net is unaffected and still renders as a solid line.
 
-### `.aproj` routing {} — `router_profile` (t130.4/t148, v0.7.0+)
+### `.aproj` routing {} — `router_profile` (t130.4/t148/t325.2, v0.7.0+)
 
 ```aproj
 project {
@@ -253,6 +253,9 @@ project {
     routing {
         router_profile: sequential_astar   // default
         // router_profile: directional_sequential_astar   // alternative implemented backend
+        // router_profile: partitioned_parallel            // alternative implemented backend
+        // router_profile: negotiated_astar                // alternative implemented backend
+        // router_profile: wavefront_negotiated             // alternative implemented backend
     }
 }
 ```
@@ -263,16 +266,31 @@ Selects which router backend algorithm routes this project's nets.
   (sequential per-net A* with deferred retry and bounded rip-up). Every
   `.aproj` without an explicit `router_profile:` key routes exactly as
   before this field existed.
-- **Four registered tokens, two implemented.** `sequential_astar` and
+- **Six registered tokens, five implemented.** `sequential_astar`,
   `directional_sequential_astar` (t148 — directional A* with staged margin
   expansion, pin-granular foreign-tip exemption, and
-  `SearchKey{point, incoming_direction}` keying) both have real backends as
-  of t148. `negotiated_astar` and `dijkstra_oracle` are reserved names for
-  future backends — they parse successfully (this is a stable DSL surface)
-  but routing a project that selects one of them fails with a configuration
-  error (no silent fallback to `sequential_astar`).
+  `SearchKey{point, incoming_direction}` keying), `partitioned_parallel`
+  (t325.2 — bulk-synchronous-parallel routing: non-overlapping net groups,
+  by margin-expanded pin-bounding-box overlap, are routed concurrently via
+  `rayon`, each against its own private obstacle-map clone; overlapping
+  groups — the common case on a densely congested layout — fall back to the
+  same sequential passes structure against one shared map),
+  `negotiated_astar` (t325.3 — `PathFinder`/`McMurchie` & Ebeling 1995 style
+  negotiated-congestion A*: soft-cost present/history penalties on congested
+  grid resources, iterative rip-up/reroute until every net converges to a
+  congestion-free route or the iteration cap is reached), and
+  `wavefront_negotiated` (t325.4 — synchronous multi-source wavefront
+  growth: every net's own pins expand a BFS frontier together in bounded
+  supersteps, with deterministic union-find same-net merging and stable-NetId
+  cross-net arbitration; any net that does not converge within the superstep
+  budget falls back to the same sequential A* pipeline `sequential_astar`
+  itself uses, so its worst case is never worse than `sequential_astar`) all
+  have real backends. `dijkstra_oracle` is the one remaining reserved name
+  for a future/in-progress backend — it parses successfully (this is a
+  stable DSL surface) but routing a project that selects it fails with a
+  configuration error (no silent fallback to `sequential_astar`).
 - **Unrecognized value is diagnosed, not silently ignored.** A typo'd
-  `router_profile` value (anything other than the four tokens above) emits a
+  `router_profile` value (anything other than the six tokens above) emits a
   `Warning` diagnostic and keeps the default (`sequential_astar`) —
   it does not fail the parse.
 - **Router-selection telemetry** (which profile actually ran, its tuning
@@ -378,6 +396,21 @@ part PartName {
 ### Symbols Are Shared Across Parts
 
 The `symbol:` field is a reference into a shared symbol catalog (`SymbolRef { template_name, params }`), not a private drawing owned by one part. Many parts point at the same `(template, params)` pair — for example, `LM358` and `Timer555` in `stdlib/parts/ic.alib` both declare `symbol: ic(left: 4, right: 4)`, sharing one rectangular-body template distinguished only by pin lists and `metadata`. Before creating a new custom symbol, check whether an existing template + params combination already fits your pin count and package shape (use `list_symbols()`).
+
+### `ic`/`connector` `spacing` Parameter (t306)
+
+Both parametric templates accept an optional `spacing: N` parameter (integer, `N >= 1`, default `1`) that sets the number of grid units between consecutive pins on the same side:
+
+```aelm
+symbol: ic(left: 4, right: 4, spacing: 2)        // 4-pin IC, 2-grid-unit pin pitch
+symbol: connector(count: 4, spacing: 2)          // 4-pin connector, 2-grid-unit pitch
+symbol: ic(left: 4, right: 4, top: 2, bottom: 2, spacing: 2)  // 4-side IC, all sides
+symbol: ic(pins: 14, spacing: 2)                 // auto-assign mode also accepts spacing
+```
+
+`spacing` is resolved once, at symbol-template-construction time — the body rectangle auto-expands to fit the wider pin spread, and every downstream consumer (layout, render, routing, DRC, hit-test, the WASM bridge) reads the already-spacing-adjusted pin coordinates with no further changes needed. Because the value is an integer, every pin stays on-grid; `spacing: 0` is rejected with `E_SYM_011`.
+
+**Not yet supported**: `spacing` on a part that also declares `units { ... }` (multi-unit parts, e.g. LM358-style split packages) is ignored with a `W_PIN_002` warning — per-unit spacing is deferred to a future task. `connector_housing` has no `SymbolPin`s and does not accept `spacing`.
 
 ### units Block (Multi-Unit Parts)
 
@@ -531,6 +564,54 @@ instances {
 
 Cascade order (highest priority first): instance `fields {}` → part
 `fields {}` → builtin default.
+
+#### Placing a field label out of the way (`suggest_field_placement`)
+
+A field label that lands on a wire, a pin stub, a symbol body, or another
+label does not move itself — auto-placement (`offset` omitted) stacks fields
+below the designator without looking at what is already drawn there. Rather
+than guessing offsets and re-rendering, ask for candidates:
+
+`suggest_field_placement(source, instance, field, candidates?)` returns a
+ranked list, best first (fewest conflicts, then nearest to the label's
+current position):
+
+```json
+{
+  "current_offset": [5.0, -0.5],
+  "current_conflicts": [
+    { "check_id": "text-interference", "owner_id": "text:GATE_BP2" },
+    { "check_id": "line-interference", "owner_id": "line" }
+  ],
+  "candidates": [
+    { "offset": [5.0, 0.5], "anchor": "left", "conflict_count": 0,
+      "conflicts": [], "distance_from_baseline": 1.0 }
+  ],
+  "outcome": "25 offsets evaluated; best candidate is collision-free (baseline had 5 conflict(s))"
+}
+```
+
+- `offset` is in **grid units**, symbol-local — the same unit `fields {}`'s
+  own `offset` uses, so it can be passed straight to `set_field_display`'s
+  `props.offset` (or `aelm fields set --offset X,Y`) with no conversion.
+- `candidates` (default 3) controls **how many results come back**, not how
+  hard the search works: the search range is fixed, so raising it costs
+  nothing.
+- `anchor` is reported, not searched. Changing a field's anchor is a
+  separate decision — set it explicitly via `props.anchor`.
+- The tool never writes the source. Nothing is applied until you call
+  `set_field_display` with a chosen offset.
+- When no placement is collision-free (a label boxed in by dense
+  surroundings), `candidates` still comes back non-empty with each entry's
+  residual `conflicts` listed, and `outcome` says so — it is never an
+  unexplained empty array.
+
+For the "just put it somewhere that works" shortcut, pass
+`auto_avoid_collision: true` to `set_field_display`. It defaults to
+`false`; when `true`, `props.offset` becomes the search's starting point and
+the best candidate is written back instead of the given value. CLI
+equivalents: `aelm fields suggest <file> <instance> <field> [--candidates N]`
+and `aelm fields set ... --auto-avoid-collision`.
 
 #### `fields {}` vs `notes {}`
 
@@ -1183,6 +1264,54 @@ Full design rationale: `wiki/Specification/BD-Layout.md` §14.
 
 ---
 
+## §5.4.7 `pcb_footprint:` — PCB Footprint Alternative Selection
+
+PCB artwork placement is authored on the schematic instance, independent of
+`place:`/`mirror:`/`rot:`/`lock:` above — see `pcb_place:` / `pcb_rot:` /
+`pcb_side:` / `pcb_mirror:` / `pcb_lock:` (real-world mm coordinates, board
+side, board-side rotation/mirror/lock). `pcb_footprint:` is one more
+independent instance attribute in that same family: it selects which of the
+part's `footprints { default / alternatives }` names (`BD-PCB-Footprint.md`
+§0) this specific instance resolves to, and does not require `pcb_place:` to
+be present on the same instance.
+
+```aelm
+part Resistor {
+    pins { a: passive @1 b: passive @2 }
+    symbol: resistor
+    footprints { default: "0603" alternatives: ["0402"] }
+}
+module M {
+    instances {
+        R1: Resistor(value: 10k) pcb_place: (10mm, 10mm) pcb_footprint: "0402"
+        R2: Resistor(value: 10k) pcb_place: (20mm, 10mm)   // no override -> "0603"
+    }
+}
+```
+
+Resolution order (highest precedence first):
+
+1. The instance's own `pcb_footprint:` attribute.
+2. The `.aproj` `defaults { footprint: "..." }` value — applies only when
+   that name is itself a valid choice (`default` or an `alternatives` entry)
+   for this part; otherwise it silently does not apply to this part and
+   resolution falls through to step 3.
+3. The part's `footprints.default`.
+
+A `pcb_footprint:` value that is neither the part's `default` nor one of its
+`alternatives` is an **error** (`E_PCB_FOOTPRINT_UNKNOWN_SELECTION`) — no
+silent fallback to the part default. The resolved name is what actually
+reaches placement, DRC (`DRC-PCB-W004` checks it against the loaded `.afp`
+set), CPL export, and the schematic `footprint` field display.
+
+Changing an instance's footprint size (e.g. 0603 -> 0402) can shift a
+`pcb_place:` relative anchor (`pcb_place: R1(dx, dy)` / `pcb_place:
+R1.a(dx, dy)`) that uses this instance as its base — the footprint outline
+that offset is relative to just changed size. Re-check the relative-anchored
+neighbor's clearance after selecting a different footprint.
+
+---
+
 ## §5.5 Custom Symbols (`symbol {}` block)
 
 If a part needs a body shape not covered by the 35 built-ins, declare it inline with a `symbol {}` block alongside `part` and `module`. The block lives at the top level of a `.alib` or `.aelm` file. Seven draw primitives map 1-to-1 with the internal `DrawCommand` enum: `line`, `rect`, `circle`, `arc`, `polyline`, `filled_polygon`, `text`.
@@ -1410,6 +1539,113 @@ Boards that must stay physically separate should be linked with a
 `E_BD_300`.
 
 Full spec: `wiki/Specification/BD-BlockDiagram.md` §14.4–§14.6.
+
+**`.aproj` `footprint_libraries {}`** registers extra directories searched
+for `.afp` footprint files (t363.6.1), independent of the schematic-side
+`libraries {}` block (which registers `use "..."` search paths for parts /
+modules):
+
+```
+project {
+    footprint_libraries {
+        extra: { path: "./footprints/extra" }
+    }
+}
+```
+
+Each entry uses the same content-neutral `PackageSource` shape as `libraries
+{}` (`path` / `git` / `package`). Footprint search order, highest precedence
+first, when a PCB command resolves `.afp` sources for a given `.apcb`:
+
+1. `--afp` explicit paths (CLI) / an explicit editor-supplied source
+2. `.aproj footprint_libraries {}` directories, in declaration order
+3. The `.apcb`'s own sibling directory `.afp` files
+4. `stdlib/footprints/` (embedded or filesystem, same resolution as
+   `stdlib/parts`)
+
+A footprint name declared in more than one resolved source is **not** a
+silent last-wins substitution: the highest-precedence source wins, and every
+later duplicate raises a `DRC-PCB-W003` warning naming both sources. `aelm pcb
+check`/`export-svg`/`route` run this resolution automatically whenever
+`--afp` is not supplied, so a project with a `footprint_libraries {}` entry
+(or none at all, falling through to stdlib) never needs to repeat `--afp` on
+every invocation.
+
+#### PCB (`.apcb`/`.afp`/`.astyle`) MCP tools
+
+`pcb_check`/`pcb_export_svg`/`pcb_route` (`t363.8.1`, M1),
+`pcb_extract_cpl` (`t363.8.4`, M4), `pcb_get_layout` (`t363.8.2`, P1-08
+§2.5), and `pcb_apply_move`/`pcb_apply_waypoint` (`t363.8.3`, P1-08 §2.6/§2.7)
+are all implemented. See `aelm-mcp/docs/cli-mcp-parity.md` §1a for the CLI ⇔
+MCP tool mapping table.
+
+`pcb_apply_move`/`pcb_apply_waypoint` are edit tools, not read-only queries —
+they take the source text to edit directly (`aelm_source` /`apcb_source`)
+plus the edit's own parameters, not the `aproj_source`/`scope` shape below;
+see their table rows for the exact argument list.
+
+The other 5 (read-only) tools share the same input shape: `apcb_source`
+(required — the `.apcb` board text every one of these tools operates on)
+plus an optional `aproj_source` for `.aproj pcb_bindings{}` scope
+resolution (`t339.1`/`t339.2`). When `aproj_source` is supplied, its
+`pcb_bindings{}`/`sheets{}` entries must reference the fixed temp-file
+names these tools always write sources under — `"board.apcb"` for
+`apcb_source`, `"schematic.aelm"` for `aelm_source` — since every source is
+written to a private per-call `tempfile::TempDir` before shelling out to
+the CLI (`pcb_sync_status`'s established pattern). `scope` is an explicit
+override of the `pcb_bindings{}` reverse lookup; when `aproj_source`
+declares more than one `pcb_bindings{}` entry for the same board and no
+`scope` is given, resolution fails with `E_PROJ_004` rather than silently
+picking one. Optional `afp` (footprint source texts, repeat for multiple),
+`astyle_source` (zone/DRC/netclass cascade), and `aelm_source` (schematic
+netlist hand-off, enables net-aware DRC/autoroute) mirror the CLI's
+`--afp`/`--astyle`/`--aelm` flags. `aelm_source` is written to disk either
+way, but is only forwarded as an explicit `--aelm` when `aproj_source` is
+absent — passing both would bypass the `.aproj` reverse lookup entirely,
+defeating the purpose of supplying `aproj_source`.
+
+| Tool | CLI equivalent | Summary |
+|---|---|---|
+| `pcb_check` | `pcb check` | Parse `.apcb`/`.afp`/`.astyle` + PCB DRC. Returns `JsonEnvelope<{board_name, footprint_count, trace_count}>` |
+| `pcb_export_svg` | `pcb export-svg` | Full Stage1-3 pipeline → SVG. Partial autoroute failure still returns the image (antenna-only DRC diagnostics are folded into the underlying CLI call's stderr text, not a separate return channel). No `theme` argument — `aelm pcb export-svg` has no `--theme` flag and always renders on a dark background |
+| `pcb_route` | `pcb route` | Autoroute; returns `JsonEnvelope<{traces: [{net, layer, width, points}], unrouted_nets}>` — `unrouted_nets` is an explicit list (never silently empty) |
+| `pcb_extract_cpl` | `pcb export-cpl` (new, `t363.8.4`) | CPL (component placement list) CSV for pick-and-place: `designator,footprint,x,y,side,rotation`, sorted by designator. A placement that fails to resolve (unknown footprint/base) is never a CSV row; it is reported via the underlying CLI's non-zero exit, whose stderr diagnostics text is appended to the returned CSV after a `--- diagnostics ---` marker (the CLI writes the partial CSV before returning that error, so the row omission is never silent) |
+| `pcb_get_layout` | `pcb layout --json` | Full board layout artifact: `footprints[]` (with `pads[]`, each pad's `number`/`x`/`y`/`net`/`layer`), `traces[]` (`net`/`layer`/`polyline`), `vias[]` (`name`/`net`/`x`/`y`/`drill`/`dia`/`layer_range`), `board_bounds` (`min_x`/`min_y`/`max_x`/`max_y`). JSON is the only output mode |
+| `pcb_apply_move` | `pcb apply-move` | Rewrites a footprint's placement in the **`.aelm` `pcb_place:`** hint (`.apcb` has no placement syntax — footprint placement moved to the schematic in `#239`). Same "returns modified source, never mutates input" contract as `apply_move`. Args: `aelm_source` (required), `designator`, `old_x`/`old_y` (mm, current position — needed to shift a relative `pcb_place:` offset), `x`/`y` (mm, new position) |
+| `pcb_apply_waypoint` | `pcb apply-waypoint` | Moves/inserts/deletes a trace's `via (x, y)` waypoint in `.apcb` (`aelm_pcb::apply_pcb_trace_waypoint_{move,insert,delete}_ordinal`). Args: `apcb_source` (required), `net`, `layer`, `op` (`"move"`/`"insert"`/`"delete"`), `index` (0-based waypoint index), `x`/`y` (mm, ignored by `delete`), `trace_ordinal` (0-based, default `0` — disambiguates which `trace <net> <layer>` occurrence to edit when two or more traces share the same net + layer). Errors carry a diagnostic code (`E_PCB_TRACE_NOT_FOUND` / `E_PCB_WAYPOINT_NOT_FOUND`) |
+
+`pcb annotate` (auto-placement) intentionally has **no** planned MCP tool —
+its auto-placement write behavior does not fit the existing `apply_*`
+(explicit single operation) vs `suggest_*` (proposal-only) split; judged out
+of Phase 1 scope during `TASK-P1-08`.
+
+Error diagnostics for `pcb_check`/`pcb_route` reuse the standard
+`Diagnostic` shape (`severity`/`code`/`message`/`span`) folded into the
+JSON envelope's `diagnostics[]`, including the `.aproj`/`.apcb`
+scope-resolution codes `E_PROJ_003` (no `pcb_bindings` entry matches),
+`E_PROJ_004` (ambiguous — multiple entries match the same `.apcb` path),
+`E_PROJ_006` (no `.aproj` and no `from` fallback), and `W_PROJ_005`
+(`pcb_bindings` and `from` disagree; `pcb_bindings` wins).
+
+#### Footprint (`.afp`) enumeration / inspection / render tools — implemented (`t363.6.4`, L4)
+
+Symmetric with the symbol-side `list_symbols` / `get_symbol_info` /
+`render_symbol` tools, but for `.afp` footprint definitions. All three take
+`.afp` **source text** (repeat `afp` for multiple sources) rather than file
+paths — the tool writes each source to a private per-call
+`tempfile::TempDir` before shelling out to the CLI, mirroring
+`pcb_sync_status`'s "source text in, structured JSON out" contract.
+
+| Tool | CLI equivalent | Summary |
+|---|---|---|
+| `list_footprints` | `aelm pcb footprints list --json` | Enumerate every footprint resolved via the L1a search order (`--afp` > `.aproj footprint_libraries {}` > sibling `.afp` > stdlib). Returns `{name, source_path, pad_count}[]`, in search order (first-declared wins on a name collision, not alphabetical) |
+| `get_footprint_info` | `aelm pcb footprints info <name> --json` | One footprint's `{name, pads: [{number, position, size, pad_type}], courtyard, bbox}` — `courtyard`/`bbox` are bounding boxes (`min_x`/`min_y`/`max_x`/`max_y`/`width`/`height`); `courtyard` is omitted when the footprint declares none |
+| `render_footprint` | `aelm pcb footprints render <name>` | Standalone SVG (pads + silk + courtyard) via `aelm_render::render_footprint_standalone` — no board, placement, or netlist context required. Returns SVG text plus an inline image, mirroring `render_symbol`'s response shape |
+
+An unresolved footprint `name` is a tool-error result (`isError: true`) with
+a human-readable message, not a silent empty response — matching
+`get_symbol_info`'s "no silent None" contract for an unknown symbol
+template name.
 
 ---
 

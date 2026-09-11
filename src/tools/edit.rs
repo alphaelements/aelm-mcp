@@ -6,8 +6,6 @@
 //! modified source and a line diff come back in the JSON envelope's
 //! `data.{source,changes}`. The temp file is removed when it drops.
 
-use std::io::Write;
-
 use rmcp::model::CallToolResult;
 use tempfile::Builder;
 
@@ -58,24 +56,27 @@ async fn run_apply_with_sidecar(
     astyle_source: Option<&str>,
     extra: &[&str],
 ) -> CallToolResult {
-    let file = match Builder::new().suffix(".aelm").tempfile() {
-        Ok(mut f) => {
-            if let Err(e) = f.write_all(source.as_bytes()).and_then(|()| f.flush()) {
-                return error_result(&CliError::Io(e));
-            }
-            f
-        }
+    // The source gets its own temp *directory*, not a bare temp file in the
+    // shared system temp dir: the CLI resolves a project by looking for a
+    // sibling `.aproj`, so a stray project file another process happened to
+    // leave in the system temp dir would otherwise be picked up as this
+    // source's own project. A private directory makes sibling lookup
+    // deterministic (only this call's `.aelm` and `.astyle` are in scope).
+    let dir = match Builder::new().prefix("aelm-apply-").tempdir() {
+        Ok(d) => d,
         Err(e) => return error_result(&CliError::Io(e)),
     };
-
-    let path = file.path().to_string_lossy().into_owned();
-    let astyle_path = std::path::Path::new(file.path()).with_extension("astyle");
+    let aelm_path = dir.path().join("input.aelm");
+    if let Err(e) = std::fs::write(&aelm_path, source) {
+        return error_result(&CliError::Io(e));
+    }
     if let Some(astyle) = astyle_source {
-        if let Err(e) = std::fs::write(&astyle_path, astyle) {
+        if let Err(e) = std::fs::write(dir.path().join("input.astyle"), astyle) {
             return error_result(&CliError::Io(e));
         }
     }
 
+    let path = aelm_path.to_string_lossy().into_owned();
     let mut args: Vec<&str> = Vec::with_capacity(subcommand.len() + extra.len() + 3);
     args.extend_from_slice(subcommand);
     args.push(&path);
@@ -83,18 +84,11 @@ async fn run_apply_with_sidecar(
     args.push("--dry-run");
     args.push("--json");
 
-    let result = match cli.run_json(&args, None).await {
+    match cli.run_json(&args, None).await {
         Ok(v) => json_result(&v),
         Err(e) => error_result(&e),
-    };
-
-    if astyle_source.is_some() {
-        // `--dry-run` never writes the sidecar back, but clean up in case a
-        // future change to the CLI subcommand ever does.
-        let _ = std::fs::remove_file(&astyle_path);
     }
-    result
-    // `file` drops here, removing the temp `.aelm` file.
+    // `dir` drops here, removing the temp directory and everything in it.
 }
 
 /// `apply_move` — move an instance to `(x, y)` (grid-snapped by the CLI).
@@ -136,6 +130,12 @@ pub async fn apply_mirror(
 /// --dry-run --json`. N-03: this is the sole visibility/display-property
 /// entry point — there is no separate `set_field_visibility` tool; pass
 /// only `visible` in `flags` for a visibility-only change.
+///
+/// `auto_avoid_collision` (BD-FieldDisplay §9.3) maps to the CLI's
+/// `--auto-avoid-collision`: `offset` becomes the search's starting point
+/// rather than the value written. Defaults to `false` at the tool boundary,
+/// so an omitted argument emits no flag at all and the CLI invocation is
+/// byte-identical to the pre-§9.3 one.
 #[allow(
     clippy::too_many_arguments,
     reason = "1:1 with FieldDisplay's properties (t255 §3.1)"
@@ -154,6 +154,7 @@ pub async fn set_field_display(
     rotation: Option<f64>,
     color: Option<&str>,
     format: Option<&str>,
+    auto_avoid_collision: bool,
 ) -> CallToolResult {
     let mut extra: Vec<String> = Vec::new();
     match visible {
@@ -192,6 +193,9 @@ pub async fn set_field_display(
     if let Some(f) = format {
         extra.push("--format".to_string());
         extra.push(f.to_string());
+    }
+    if auto_avoid_collision {
+        extra.push("--auto-avoid-collision".to_string());
     }
     let extra_refs: Vec<&str> = std::iter::once(instance)
         .chain(std::iter::once(field))
