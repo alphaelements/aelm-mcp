@@ -551,6 +551,124 @@ pub struct FootprintInfoArgs {
     pub afp: Vec<String>,
 }
 
+/// Shared PCB input arguments for `pcb_check` / `pcb_export_svg` /
+/// `pcb_route` (t363.8.1, M1).
+///
+/// `apcb_source` is required — it is the `.apcb` board every one of these
+/// tools operates on. `aproj_source` is an optional scope-resolution aid:
+/// when supplied, its `pcb_bindings{}`/`sheets{}` entries must reference the
+/// fixed temp-file names these tools always write to (`"board.apcb"` for
+/// the board, `"schematic.aelm"` for `aelm_source`), and resolution goes
+/// through the `.aproj` reverse lookup instead of an explicit `--aelm`
+/// override. When `aproj_source`'s `pcb_bindings{}` has more than one entry
+/// matching `"board.apcb"` and no `scope` is given, resolution errors
+/// (`E_PROJ_004`) rather than silently picking one.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PcbCheckArgs {
+    /// `.apcb` board source text.
+    pub apcb_source: String,
+    /// Optional `.aproj` project source text for `pcb_bindings{}` scope
+    /// resolution (see this struct's own doc comment for the naming
+    /// contract this relies on).
+    #[serde(default)]
+    pub aproj_source: Option<String>,
+    /// PCB scope (`pcb_bindings{}` entry name) overriding the reverse
+    /// lookup. Required when `aproj_source` declares more than one
+    /// `pcb_bindings{}` entry for this board.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// Optional `.afp` footprint source texts (repeat for multiple files).
+    #[serde(default)]
+    pub afp: Vec<String>,
+    /// Optional schematic `.aelm` source text for net-aware PCB DRC.
+    #[serde(default)]
+    pub aelm_source: Option<String>,
+    /// Optional `.astyle` stylesheet source text (zone/DRC/net-class
+    /// cascade).
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PcbExportSvgArgs {
+    /// `.apcb` board source text.
+    pub apcb_source: String,
+    /// Optional `.aproj` project source text for `pcb_bindings{}` scope
+    /// resolution (see [`PcbCheckArgs`]'s doc comment for the naming
+    /// contract).
+    #[serde(default)]
+    pub aproj_source: Option<String>,
+    /// PCB scope (`pcb_bindings{}` entry name) overriding the reverse
+    /// lookup.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// Optional `.afp` footprint source texts (repeat for multiple files).
+    #[serde(default)]
+    pub afp: Vec<String>,
+    /// Optional schematic `.aelm` source text (enables ratsnest and
+    /// net-aware autoroute).
+    #[serde(default)]
+    pub aelm_source: Option<String>,
+    /// Optional `.astyle` stylesheet source text driving zone-fill /
+    /// net-class settings.
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PcbRouteArgs {
+    /// `.apcb` board source text.
+    pub apcb_source: String,
+    /// Optional `.aproj` project source text for `pcb_bindings{}` scope
+    /// resolution (see [`PcbCheckArgs`]'s doc comment for the naming
+    /// contract).
+    #[serde(default)]
+    pub aproj_source: Option<String>,
+    /// PCB scope (`pcb_bindings{}` entry name) overriding the reverse
+    /// lookup.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// Optional `.afp` footprint source texts (repeat for multiple files).
+    #[serde(default)]
+    pub afp: Vec<String>,
+    /// Optional schematic `.aelm` source text (enables net-aware autoroute
+    /// and ratsnest-derived endpoints).
+    #[serde(default)]
+    pub aelm_source: Option<String>,
+    /// Optional `.astyle` stylesheet source text driving net-class trace
+    /// widths / clearances.
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PcbExtractCplArgs {
+    /// `.apcb` board source text.
+    pub apcb_source: String,
+    /// Optional `.aproj` project source text for `pcb_bindings{}` scope
+    /// resolution (see [`PcbCheckArgs`]'s doc comment for the naming
+    /// contract).
+    #[serde(default)]
+    pub aproj_source: Option<String>,
+    /// PCB scope (`pcb_bindings{}` entry name) overriding the reverse
+    /// lookup.
+    #[serde(default)]
+    pub scope: Option<String>,
+    /// Optional `.afp` footprint source texts (repeat for multiple files).
+    #[serde(default)]
+    pub afp: Vec<String>,
+    /// Optional schematic `.aelm` source text.
+    #[serde(default)]
+    pub aelm_source: Option<String>,
+    /// Optional `.astyle` stylesheet source text.
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+}
+
 // ── Tool router ─────────────────────────────────────────────────────────────
 
 #[tool_router]
@@ -1047,6 +1165,73 @@ impl AelmMcpServer {
         Parameters(a): Parameters<FootprintInfoArgs>,
     ) -> CallToolResult {
         tools::pcb::render_footprint(&self.cli, &a.name, &a.afp).await
+    }
+
+    #[tool(
+        description = "Parse and validate a PCB board (.apcb): DRC diagnostics plus board name, footprint count, and trace count."
+    )]
+    async fn pcb_check(&self, Parameters(a): Parameters<PcbCheckArgs>) -> CallToolResult {
+        tools::pcb::pcb_check(
+            &self.cli,
+            Some(&a.apcb_source),
+            a.aproj_source.as_deref(),
+            a.scope.as_deref(),
+            &a.afp,
+            a.aelm_source.as_deref(),
+            a.astyle_source.as_deref(),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Render a PCB board (.apcb) to an SVG image via the full Stage1-3 pipeline (identical to what the VS Code PCB editor draws)."
+    )]
+    async fn pcb_export_svg(&self, Parameters(a): Parameters<PcbExportSvgArgs>) -> CallToolResult {
+        tools::pcb::pcb_export_svg(
+            &self.cli,
+            Some(&a.apcb_source),
+            a.aproj_source.as_deref(),
+            a.scope.as_deref(),
+            &a.afp,
+            a.aelm_source.as_deref(),
+            a.astyle_source.as_deref(),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Autoroute a PCB board (.apcb) and return each trace's resolved polyline plus unrouted nets."
+    )]
+    async fn pcb_route(&self, Parameters(a): Parameters<PcbRouteArgs>) -> CallToolResult {
+        tools::pcb::pcb_route(
+            &self.cli,
+            Some(&a.apcb_source),
+            a.aproj_source.as_deref(),
+            a.scope.as_deref(),
+            &a.afp,
+            a.aelm_source.as_deref(),
+            a.astyle_source.as_deref(),
+        )
+        .await
+    }
+
+    #[tool(
+        description = "Export a CPL (component placement list) CSV for pick-and-place from a PCB board: designator,footprint,x,y,side,rotation, sorted by designator."
+    )]
+    async fn pcb_extract_cpl(
+        &self,
+        Parameters(a): Parameters<PcbExtractCplArgs>,
+    ) -> CallToolResult {
+        tools::pcb::pcb_extract_cpl(
+            &self.cli,
+            Some(&a.apcb_source),
+            a.aproj_source.as_deref(),
+            a.scope.as_deref(),
+            &a.afp,
+            a.aelm_source.as_deref(),
+            a.astyle_source.as_deref(),
+        )
+        .await
     }
 }
 

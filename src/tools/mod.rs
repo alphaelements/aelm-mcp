@@ -34,6 +34,13 @@ pub fn json_result(value: &Value) -> CallToolResult {
     CallToolResult::success(vec![Content::text(text)])
 }
 
+/// Wrap plain text (e.g. a CSV export) as a single text content tool result,
+/// with no image content — unlike [`svg_result`], the payload here has no
+/// renderable-image representation.
+pub fn text_result(text: &str) -> CallToolResult {
+    CallToolResult::success(vec![Content::text(text.to_string())])
+}
+
 /// Convert a [`CliError`] into a tool error result (isError = true), never a
 /// protocol error — per the MCP spec, tool failures stay in-band so the model
 /// can read and react to them.

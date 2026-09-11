@@ -24,7 +24,7 @@ use tempfile::TempDir;
 use crate::cli_runner::AelmCli;
 use crate::error::CliError;
 
-use super::{error_result, json_result, svg_result};
+use super::{error_result, json_result, svg_result, text_result};
 
 fn write_in(dir: &TempDir, name: &str, contents: &str) -> Result<std::path::PathBuf, CliError> {
     let path = dir.path().join(name);
@@ -94,6 +94,302 @@ pub async fn pcb_sync_status(
     match cli.run_json(&args, None).await {
         Ok(v) => json_result(&v),
         Err(e) => error_result(&e),
+    }
+}
+
+/// Shared temp-file layout for `pcb_check` / `pcb_export_svg` / `pcb_route`
+/// (t363.8.1, M1): every source lands under a **fixed** filename so an
+/// `aproj_source`'s `pcb_bindings{}`/`sheets{}` entries have a stable target
+/// to name — `board.apcb` for the board, `schematic.aelm` for the schematic,
+/// `style.astyle` for the stylesheet, `footprint_{i}.afp` for footprints
+/// (mirrors [`write_afp_sources`]).
+struct PcbInputFiles {
+    dir: TempDir,
+    apcb_path: String,
+    aelm_path: Option<String>,
+    afp_paths: Vec<String>,
+    astyle_path: Option<String>,
+}
+
+/// Write `apcb_source`/`aproj_source`/`aelm_source`/`afp`/`astyle_source`
+/// into a private [`TempDir`], returning the paths the CLI needs.
+///
+/// Exactly one of `apcb_source`/`aproj_source` is required — a `.apcb` board
+/// is what `check`/`export-svg`/`route` operate on, so `apcb_source` alone is
+/// sufficient; `aproj_source` is a *scope-resolution aid*, supplied
+/// **alongside** `apcb_source` when the caller wants the `.aproj
+/// pcb_bindings{}` reverse lookup instead of an explicit `scope`/`aelm`
+/// override. When `aproj_source` is given, `aelm_source` is still written to
+/// disk (as `schematic.aelm`, the name an authored `sheets{}` entry must
+/// reference) but is **not** forwarded as an explicit `--aelm` — that would
+/// bypass the reverse lookup entirely, defeating the purpose of supplying
+/// `aproj_source` (see `test_pcb_check_aproj_source_multiple_bindings_without_scope_errors`,
+/// which relies on the CLI's own ambiguity guard, `E_PROJ_004`, firing).
+fn write_pcb_inputs(
+    apcb_source: Option<&str>,
+    aproj_source: Option<&str>,
+    afp: &[String],
+    aelm_source: Option<&str>,
+    astyle_source: Option<&str>,
+) -> Result<PcbInputFiles, CliError> {
+    let Some(apcb_source) = apcb_source else {
+        return Err(CliError::InvalidArgument(
+            "either `apcb_source` must be supplied (the `.apcb` board to operate on); \
+             `aproj_source` alone only supplies scope-resolution context"
+                .to_string(),
+        ));
+    };
+
+    let dir = TempDir::new().map_err(CliError::Io)?;
+    let apcb_path = write_in(&dir, "board.apcb", apcb_source)?;
+
+    if let Some(aproj_source) = aproj_source {
+        write_in(&dir, "project.aproj", aproj_source)?;
+    }
+
+    let aelm_path = match aelm_source {
+        Some(src) => Some(write_in(&dir, "schematic.aelm", src)?),
+        None => None,
+    };
+
+    let mut afp_paths = Vec::with_capacity(afp.len());
+    for (i, src) in afp.iter().enumerate() {
+        afp_paths.push(write_in(&dir, &format!("footprint_{i}.afp"), src)?);
+    }
+
+    let astyle_path = match astyle_source {
+        Some(src) => Some(write_in(&dir, "style.astyle", src)?),
+        None => None,
+    };
+
+    Ok(PcbInputFiles {
+        apcb_path: apcb_path.to_string_lossy().into_owned(),
+        aelm_path: aelm_path.map(|p| p.to_string_lossy().into_owned()),
+        afp_paths: afp_paths
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect(),
+        astyle_path: astyle_path.map(|p| p.to_string_lossy().into_owned()),
+        dir,
+    })
+}
+
+impl PcbInputFiles {
+    /// Append `pcb <subcommand> <board.apcb>` plus every optional flag this
+    /// input set carries. `--aelm` is only appended when the caller supplied
+    /// `aelm_source` **and** no `aproj_source` — see [`write_pcb_inputs`]'s
+    /// doc comment for why the two are mutually exclusive on the CLI side.
+    fn push_args<'a>(
+        &'a self,
+        args: &mut Vec<&'a str>,
+        aproj_source: Option<&str>,
+        scope: Option<&'a str>,
+    ) {
+        args.push(&self.apcb_path);
+        for afp in &self.afp_paths {
+            args.push("--afp");
+            args.push(afp);
+        }
+        if aproj_source.is_none() {
+            if let Some(aelm) = &self.aelm_path {
+                args.push("--aelm");
+                args.push(aelm);
+            }
+        }
+        if let Some(astyle) = &self.astyle_path {
+            args.push("--astyle");
+            args.push(astyle);
+        }
+        if let Some(scope) = scope {
+            args.push("--scope");
+            args.push(scope);
+        }
+    }
+}
+
+/// `pcb_check` — `.apcb`/`.afp`/`.astyle` parse plus PCB DRC (t363.8.1, M1).
+///
+/// CLI: `aelm --json pcb check <board.apcb> [--afp ...] [--aelm ...] \
+/// [--astyle ...] [--scope ...]`
+#[allow(clippy::too_many_arguments)]
+pub async fn pcb_check(
+    cli: &AelmCli,
+    apcb_source: Option<&str>,
+    aproj_source: Option<&str>,
+    scope: Option<&str>,
+    afp: &[String],
+    aelm_source: Option<&str>,
+    astyle_source: Option<&str>,
+) -> CallToolResult {
+    let files = match write_pcb_inputs(apcb_source, aproj_source, afp, aelm_source, astyle_source) {
+        Ok(f) => f,
+        Err(e) => return error_result(&e),
+    };
+
+    let mut args: Vec<&str> = vec!["--json", "pcb", "check"];
+    files.push_args(&mut args, aproj_source, scope);
+
+    match cli.run_json(&args, None).await {
+        Ok(v) => json_result(&v),
+        Err(e) => error_result(&e),
+    }
+}
+
+/// `pcb_export_svg` — full Stage 1→2→3 PCB pipeline rendered to SVG
+/// (t363.8.1, M1). Partial routing failure still returns the image, with
+/// antenna-only DRC diagnostics folded into the CLI's stderr text (the SVG
+/// output itself carries no diagnostics channel, matching `export_svg`'s CLI
+/// contract).
+///
+/// No `theme` argument: unlike schematic `export_svg`, `aelm pcb export-svg`
+/// has no `--theme` flag — it always renders on a dark background
+/// (`pcb_export_config()`, `crates/aelm-cli/src/commands/pcb.rs`), so there
+/// is nothing here for a theme argument to control.
+///
+/// CLI: `aelm pcb export-svg <board.apcb> -o <out.svg> [--afp ...] \
+/// [--aelm ...] [--astyle ...] [--scope ...]`
+pub async fn pcb_export_svg(
+    cli: &AelmCli,
+    apcb_source: Option<&str>,
+    aproj_source: Option<&str>,
+    scope: Option<&str>,
+    afp: &[String],
+    aelm_source: Option<&str>,
+    astyle_source: Option<&str>,
+) -> CallToolResult {
+    let files = match write_pcb_inputs(apcb_source, aproj_source, afp, aelm_source, astyle_source) {
+        Ok(f) => f,
+        Err(e) => return error_result(&e),
+    };
+    let out_path = files.dir.path().join("out.svg");
+    let out_str = out_path.to_string_lossy().into_owned();
+
+    let mut args: Vec<&str> = vec!["pcb", "export-svg"];
+    args.push(&files.apcb_path);
+    args.push("-o");
+    args.push(&out_str);
+    for afp_path in &files.afp_paths {
+        args.push("--afp");
+        args.push(afp_path);
+    }
+    if aproj_source.is_none() {
+        if let Some(aelm) = &files.aelm_path {
+            args.push("--aelm");
+            args.push(aelm);
+        }
+    }
+    if let Some(astyle) = &files.astyle_path {
+        args.push("--astyle");
+        args.push(astyle);
+    }
+    if let Some(scope) = scope {
+        args.push("--scope");
+        args.push(scope);
+    }
+
+    if let Err(e) = cli.run_binary(&args, None).await {
+        return error_result(&e);
+    }
+    match std::fs::read_to_string(&out_path) {
+        Ok(svg) => svg_result(&svg),
+        Err(e) => error_result(&CliError::Io(e)),
+    }
+}
+
+/// `pcb_route` — autoroute a `.apcb` board and report each trace's resolved
+/// polyline plus unrouted nets (t363.8.1, M1).
+///
+/// CLI: `aelm --json pcb route <board.apcb> [--afp ...] [--aelm ...] \
+/// [--astyle ...] [--scope ...]`
+pub async fn pcb_route(
+    cli: &AelmCli,
+    apcb_source: Option<&str>,
+    aproj_source: Option<&str>,
+    scope: Option<&str>,
+    afp: &[String],
+    aelm_source: Option<&str>,
+    astyle_source: Option<&str>,
+) -> CallToolResult {
+    let files = match write_pcb_inputs(apcb_source, aproj_source, afp, aelm_source, astyle_source) {
+        Ok(f) => f,
+        Err(e) => return error_result(&e),
+    };
+
+    let mut args: Vec<&str> = vec!["--json", "pcb", "route"];
+    files.push_args(&mut args, aproj_source, scope);
+
+    match cli.run_json(&args, None).await {
+        Ok(v) => json_result(&v),
+        Err(e) => error_result(&e),
+    }
+}
+
+/// `pcb_extract_cpl` — CPL (component placement list) CSV for pick-and-place
+/// (t363.8.4, M4). A placement that fails to resolve is reported via the CLI's
+/// non-zero exit and stderr diagnostics text, not silently dropped from the
+/// CSV.
+///
+/// CLI: `aelm pcb export-cpl <board.apcb> -o <out.csv> [--afp ...] \
+/// [--aelm ...] [--astyle ...] [--scope ...]`
+pub async fn pcb_extract_cpl(
+    cli: &AelmCli,
+    apcb_source: Option<&str>,
+    aproj_source: Option<&str>,
+    scope: Option<&str>,
+    afp: &[String],
+    aelm_source: Option<&str>,
+    astyle_source: Option<&str>,
+) -> CallToolResult {
+    let files = match write_pcb_inputs(apcb_source, aproj_source, afp, aelm_source, astyle_source) {
+        Ok(f) => f,
+        Err(e) => return error_result(&e),
+    };
+    let out_path = files.dir.path().join("out.csv");
+    let out_str = out_path.to_string_lossy().into_owned();
+
+    let mut args: Vec<&str> = vec!["pcb", "export-cpl"];
+    args.push(&files.apcb_path);
+    args.push("-o");
+    args.push(&out_str);
+    for afp_path in &files.afp_paths {
+        args.push("--afp");
+        args.push(afp_path);
+    }
+    if aproj_source.is_none() {
+        if let Some(aelm) = &files.aelm_path {
+            args.push("--aelm");
+            args.push(aelm);
+        }
+    }
+    if let Some(astyle) = &files.astyle_path {
+        args.push("--astyle");
+        args.push(astyle);
+    }
+    if let Some(scope) = scope {
+        args.push("--scope");
+        args.push(scope);
+    }
+
+    // `export_cpl` writes the CSV to disk *before* returning an error for
+    // unresolved placements, so a `NonZeroExit` here does not mean the CSV
+    // is missing — it means some placements were dropped and reported as
+    // diagnostics on stderr. Read the file regardless and fold that stderr
+    // text in, rather than discarding a valid partial CSV (t363.8.4, M4:
+    // "Unresolved placements reported as diagnostics, not silently
+    // missing rows" — losing the CSV entirely on this path would defeat
+    // that contract just as much as silently dropping rows would).
+    let stderr_diagnostics = match cli.run_binary(&args, None).await {
+        Ok(_) => None,
+        Err(CliError::NonZeroExit { stderr, .. }) if !stderr.trim().is_empty() => Some(stderr),
+        Err(e) => return error_result(&e),
+    };
+
+    match std::fs::read_to_string(&out_path) {
+        Ok(csv) => match stderr_diagnostics {
+            Some(diag) => text_result(&format!("{csv}\n--- diagnostics ---\n{diag}")),
+            None => text_result(&csv),
+        },
+        Err(e) => error_result(&CliError::Io(e)),
     }
 }
 

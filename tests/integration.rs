@@ -2676,3 +2676,349 @@ async fn test_render_footprint_returns_svg() {
     let text = result_text(&r);
     assert!(text.contains("<svg"), "expected SVG text content: {text}");
 }
+
+// ── pcb_check / pcb_export_svg / pcb_route (t363.8.1, M1) ───────────────────
+
+const AMP_APCB: &str = r#"board "main" {
+    from "amp.aelm"
+
+    outline rect (0, 0) 50 40
+
+    trace NET_VOUT F.Cu via (32, 18)
+    trace GND B.Cu width 0.50
+    trace NET_IN F.Cu width 0.25 route (22.3, 17.365) -> (22.3, 17.365)
+
+    via NET_VOUT at(32, 18) drill 0.30 dia 0.60 F.Cu..B.Cu
+
+    zone GND B.Cu priority 1 clearance 0.20 thermal(gap 0.30, spoke 0.40) {
+        outline (0, 0) -> (50, 0) -> (50, 40) -> (0, 40)
+    }
+}
+"#;
+
+const AMP_AELM: &str = r#"# aelm-version: 0.2.1
+part OpAmp {
+    pins {
+        p1: passive @1
+        p2: passive @2
+        p3: passive @3
+        p4: passive @4
+        p5: passive @5
+        p6: passive @6
+        p7: passive @7
+        p8: passive @8
+    }
+    symbol: ic
+    footprints {
+        default: "SOIC-8"
+    }
+}
+
+part Resistor {
+    pins {
+        a: passive @1
+        b: passive @2
+    }
+    symbol: resistor
+    footprints {
+        default: "0603"
+    }
+}
+
+part Capacitor {
+    pins {
+        a: passive @1
+        b: passive @2
+    }
+    symbol: capacitor
+    footprints {
+        default: "0603"
+    }
+}
+
+module Amp {
+    ports {
+        NET_IN: passive inout
+        NET_VOUT: passive inout
+        GND: passive inout
+    }
+    instances {
+        U1: OpAmp pcb_place: (25mm, 18mm) pcb_rot: 0
+        R1: Resistor(value: 10k) pcb_place: U1(-15mm, 2mm) pcb_rot: 90
+        R2: Resistor(value: 10k) pcb_place: U1(15mm, 2mm) pcb_rot: 90
+        C1: Capacitor(value: 100n) pcb_place: U1.p1(-2mm, 0) pcb_side: bottom pcb_mirror: horizontal
+    }
+    connections {
+        NET_IN -> U1.p3
+        U1.p2 -> R1.a
+        R1.b -> NET_VOUT
+        U1.p1 -> NET_VOUT
+        U1.p6 -> R2.a
+        R2.b -> NET_VOUT
+        U1.p4 -> GND
+        C1.a -> GND
+        C1.b -> NET_VOUT
+    }
+}
+"#;
+
+#[tokio::test]
+async fn test_pcb_check_reports_board_name_and_footprint_count() {
+    let r = tools::pcb::pcb_check(
+        &cli(),
+        Some(AMP_APCB),
+        None,
+        None,
+        &[
+            FOOTPRINT_0603_AFP.to_string(),
+            FOOTPRINT_SOIC8_AFP.to_string(),
+        ],
+        Some(AMP_AELM),
+        None,
+    )
+    .await;
+    assert!(is_success(&r), "pcb_check should succeed: {r:?}");
+    let text = result_text(&r);
+    let value: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("not JSON: {e}: {text}"));
+    assert_eq!(value["data"]["board_name"], "main");
+    assert_eq!(value["data"]["footprint_count"], 4);
+}
+
+#[tokio::test]
+async fn test_pcb_check_requires_apcb_or_aproj_source() {
+    let r = tools::pcb::pcb_check(&cli(), None, None, None, &[], None, None).await;
+    assert!(
+        !is_success(&r),
+        "pcb_check with neither apcb_source nor aproj_source must error"
+    );
+}
+
+#[tokio::test]
+async fn test_pcb_export_svg_returns_svg_text() {
+    let r = tools::pcb::pcb_export_svg(
+        &cli(),
+        Some(AMP_APCB),
+        None,
+        None,
+        &[
+            FOOTPRINT_0603_AFP.to_string(),
+            FOOTPRINT_SOIC8_AFP.to_string(),
+        ],
+        Some(AMP_AELM),
+        None,
+    )
+    .await;
+    assert!(is_success(&r), "pcb_export_svg should succeed: {r:?}");
+    let text = result_text(&r);
+    assert!(text.contains("<svg"), "expected SVG text content: {text}");
+}
+
+#[tokio::test]
+async fn test_pcb_route_reports_traces_and_unrouted_nets() {
+    let r = tools::pcb::pcb_route(
+        &cli(),
+        Some(AMP_APCB),
+        None,
+        None,
+        &[
+            FOOTPRINT_0603_AFP.to_string(),
+            FOOTPRINT_SOIC8_AFP.to_string(),
+        ],
+        Some(AMP_AELM),
+        None,
+    )
+    .await;
+    assert!(is_success(&r), "pcb_route should succeed: {r:?}");
+    let text = result_text(&r);
+    let value: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("not JSON: {e}: {text}"));
+    assert!(
+        value["data"]["traces"].is_array(),
+        "expected traces array: {text}"
+    );
+    assert!(
+        value["data"]["unrouted_nets"].is_array(),
+        "expected unrouted_nets array: {text}"
+    );
+}
+
+// aproj_source scope resolution: pcb_bindings{} must reference the board at
+// its fixed temp-file name "board.apcb", and sheets{} the schematic at
+// "schematic.aelm" — the MCP tool always writes sources under those exact
+// names (mirrors pcb_sync_status's board.apcb/schematic.aelm convention), so
+// an `aproj_source` caller must author its pcb_bindings/sheets paths
+// accordingly.
+const APROJ_SINGLE_BINDING: &str = r#"project {
+    name: "P"
+    sheets { "schematic.aelm" }
+    pcb_bindings { main_board: "board.apcb" }
+}
+"#;
+
+const APROJ_MULTIPLE_BINDINGS: &str = r#"project {
+    name: "P"
+    sheets { "schematic.aelm" }
+    pcb_bindings {
+        main_board: "board.apcb"
+        other_board: "board.apcb"
+    }
+}
+"#;
+
+const SCOPED_MAIN_BOARD_APCB: &str = "board \"b\" {\n    outline rect (0, 0) 50 40\n}\n";
+
+const AMP_AELM_SCOPED: &str = r#"# aelm-version: 0.2.1
+part Resistor {
+    pins {
+        a: passive @1
+        b: passive @2
+    }
+    symbol: resistor
+    footprints {
+        default: "0603"
+    }
+}
+
+module Main {
+    nets {
+        SIG: passive
+    }
+    instances {
+        R1: Resistor(value: 1k) pcb: "main_board" pcb_place: (10mm, 10mm)
+    }
+    connections {
+        R1.a -> SIG
+    }
+}
+"#;
+
+#[tokio::test]
+async fn test_pcb_check_aproj_source_resolves_schematic_via_pcb_bindings() {
+    // No `aelm_source` here on purpose: an `aproj_source` with a single
+    // matching `pcb_bindings{}` entry must resolve the schematic via the
+    // reverse lookup alone (`schematic.aelm` is still written to the temp
+    // dir so the lookup has a real sheet to read, but is never passed as an
+    // explicit `--aelm` override).
+    let r = tools::pcb::pcb_check(
+        &cli(),
+        Some(SCOPED_MAIN_BOARD_APCB),
+        Some(APROJ_SINGLE_BINDING),
+        None,
+        &[
+            FOOTPRINT_0603_AFP.to_string(),
+            FOOTPRINT_SOIC8_AFP.to_string(),
+        ],
+        Some(AMP_AELM_SCOPED),
+        None,
+    )
+    .await;
+    assert!(
+        is_success(&r),
+        "pcb_check with aproj_source single binding should succeed: {r:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_pcb_check_aproj_source_multiple_bindings_without_scope_errors() {
+    let r = tools::pcb::pcb_check(
+        &cli(),
+        Some(SCOPED_MAIN_BOARD_APCB),
+        Some(APROJ_MULTIPLE_BINDINGS),
+        None,
+        &[
+            FOOTPRINT_0603_AFP.to_string(),
+            FOOTPRINT_SOIC8_AFP.to_string(),
+        ],
+        Some(AMP_AELM_SCOPED),
+        None,
+    )
+    .await;
+    let text = result_text(&r);
+    assert!(
+        text.contains("E_PROJ_004") || !is_success(&r),
+        "ambiguous pcb_bindings without an explicit scope must be reported \
+         as an error (E_PROJ_004), not silently resolved: {text}"
+    );
+}
+
+// ── pcb_extract_cpl (t363.8.4, M4) ───────────────────────────────────────────
+
+#[tokio::test]
+async fn test_pcb_extract_cpl_returns_designator_sorted_csv() {
+    let r = tools::pcb::pcb_extract_cpl(
+        &cli(),
+        Some(AMP_APCB),
+        None,
+        None,
+        &[
+            FOOTPRINT_0603_AFP.to_string(),
+            FOOTPRINT_SOIC8_AFP.to_string(),
+        ],
+        Some(AMP_AELM),
+        None,
+    )
+    .await;
+    assert!(is_success(&r), "pcb_extract_cpl should succeed: {r:?}");
+    let text = result_text(&r);
+    let mut lines = text.lines();
+    assert_eq!(lines.next(), Some("designator,footprint,x,y,side,rotation"));
+    let designators: Vec<&str> = lines.map(|l| l.split(',').next().unwrap()).collect();
+    assert_eq!(designators, vec!["C1", "R1", "R2", "U1"]);
+}
+
+const UNKNOWN_FOOTPRINT_APCB: &str = "board \"unknown_footprint\" {\n    \
+    from \"OneConnector\"\n\n    outline rect (0, 0) 40 30\n}\n";
+
+const UNKNOWN_FOOTPRINT_AELM: &str = r#"# aelm-version: 0.2.1
+part UsbConnector {
+    pins {
+        vbus: power @1
+        gnd: ground @2
+    }
+    symbol: connector(count: 2)
+    footprints {
+        default: "USB_Micro-B_SMD"
+        alternatives: ["USB_C_SMD_GHOST"]
+    }
+}
+
+module OneConnector {
+    ports {
+        vbus: power inout
+        gnd: ground inout
+    }
+    instances {
+        J1: UsbConnector pcb_place: (10mm, 10mm)
+    }
+    connections {
+        J1.vbus -> vbus
+        J1.gnd -> gnd
+    }
+}
+"#;
+
+#[tokio::test]
+async fn test_pcb_extract_cpl_unresolved_placement_reports_diagnostic_not_silent_drop() {
+    let r = tools::pcb::pcb_extract_cpl(
+        &cli(),
+        Some(UNKNOWN_FOOTPRINT_APCB),
+        None,
+        None,
+        &[FOOTPRINT_0603_AFP.to_string()],
+        Some(UNKNOWN_FOOTPRINT_AELM),
+        None,
+    )
+    .await;
+    let text = result_text(&r);
+    assert!(
+        text.contains("J1") && text.contains("unknown footprint"),
+        "the dropped placement must be named in the result, not silently \
+         missing with no trace: {text}"
+    );
+    assert!(
+        text.starts_with("designator,footprint,x,y,side,rotation"),
+        "the CSV header must still be present even when every row was \
+         dropped: {text}"
+    );
+}
