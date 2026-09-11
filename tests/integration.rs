@@ -2843,6 +2843,55 @@ async fn test_pcb_route_reports_traces_and_unrouted_nets() {
     );
 }
 
+/// `t363.8.2` (P1-08 §2.5): `pcb_get_layout` returns the same
+/// `footprints`/`traces`/`vias`/`board_bounds` shape as `aelm pcb layout --json`.
+#[tokio::test]
+async fn test_pcb_get_layout_reports_footprints_traces_vias_and_bounds() {
+    let r = tools::pcb::pcb_get_layout(
+        &cli(),
+        Some(AMP_APCB),
+        None,
+        None,
+        &[
+            FOOTPRINT_0603_AFP.to_string(),
+            FOOTPRINT_SOIC8_AFP.to_string(),
+        ],
+        Some(AMP_AELM),
+        None,
+    )
+    .await;
+    assert!(is_success(&r), "pcb_get_layout should succeed: {r:?}");
+    let text = result_text(&r);
+    let value: serde_json::Value =
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("not JSON: {e}: {text}"));
+    let footprints = value["data"]["footprints"]
+        .as_array()
+        .unwrap_or_else(|| panic!("expected footprints array: {text}"));
+    assert_eq!(footprints.len(), 4, "C1/R1/R2/U1 should all be placed");
+    assert!(
+        value["data"]["traces"].is_array(),
+        "expected traces array: {text}"
+    );
+    let vias = value["data"]["vias"]
+        .as_array()
+        .unwrap_or_else(|| panic!("expected vias array: {text}"));
+    assert_eq!(vias.len(), 1, "amp.apcb declares exactly one via");
+    let bounds = &value["data"]["board_bounds"];
+    assert!(
+        bounds["min_x"].is_number() && bounds["max_x"].is_number(),
+        "expected board_bounds min_x/max_x: {text}"
+    );
+}
+
+#[tokio::test]
+async fn test_pcb_get_layout_requires_apcb_or_aproj_source() {
+    let r = tools::pcb::pcb_get_layout(&cli(), None, None, None, &[], None, None).await;
+    assert!(
+        !is_success(&r),
+        "pcb_get_layout with neither apcb_source nor aproj_source must error"
+    );
+}
+
 // aproj_source scope resolution: pcb_bindings{} must reference the board at
 // its fixed temp-file name "board.apcb", and sheets{} the schematic at
 // "schematic.aelm" — the MCP tool always writes sources under those exact
@@ -3020,5 +3069,147 @@ async fn test_pcb_extract_cpl_unresolved_placement_reports_diagnostic_not_silent
         text.starts_with("designator,footprint,x,y,side,rotation"),
         "the CSV header must still be present even when every row was \
          dropped: {text}"
+    );
+}
+
+// ── pcb_apply_move / pcb_apply_waypoint (t363.8.3, P1-08 §2.6/§2.7) ────────
+
+#[tokio::test]
+async fn test_pcb_apply_move_rewrites_pcb_place_and_leaves_others_untouched() {
+    // U1 carries an absolute pcb_place: — moving it rewrites the coordinates
+    // in place.
+    let r = tools::pcb::pcb_apply_move(&cli(), AMP_AELM, "U1", 25.0, 18.0, 30.0, 20.0).await;
+    assert!(is_success(&r), "pcb_apply_move should succeed: {r:?}");
+    let text = result_text(&r);
+    assert!(
+        text.contains("U1: OpAmp pcb_place: (30mm, 20mm)"),
+        "U1's pcb_place: should be rewritten to an absolute hint, got:\n{text}"
+    );
+    assert!(
+        text.contains("R2: Resistor(value: 10k) pcb_place: U1(15mm, 2mm)"),
+        "R2 must stay untouched, got:\n{text}"
+    );
+}
+
+#[tokio::test]
+async fn test_pcb_apply_move_unknown_designator_reports_error() {
+    let r = tools::pcb::pcb_apply_move(&cli(), AMP_AELM, "GHOST", 0.0, 0.0, 1.0, 1.0).await;
+    assert!(
+        !is_success(&r),
+        "an unknown designator must be a reported error, not silent success"
+    );
+}
+
+#[tokio::test]
+async fn test_pcb_apply_waypoint_move_rewrites_via_coordinates() {
+    let r = tools::pcb::pcb_apply_waypoint(
+        &cli(),
+        AMP_APCB,
+        "NET_VOUT",
+        "F.Cu",
+        "move",
+        0,
+        35.0,
+        20.0,
+        0,
+    )
+    .await;
+    assert!(
+        is_success(&r),
+        "pcb_apply_waypoint move should succeed: {r:?}"
+    );
+    let text = result_text(&r);
+    assert!(text.contains("via (35, 20)"), "got:\n{text}");
+    assert!(!text.contains("via (32, 18)"), "got:\n{text}");
+}
+
+#[tokio::test]
+async fn test_pcb_apply_waypoint_insert_adds_new_via() {
+    let r = tools::pcb::pcb_apply_waypoint(
+        &cli(),
+        AMP_APCB,
+        "NET_VOUT",
+        "F.Cu",
+        "insert",
+        0,
+        30.0,
+        15.0,
+        0,
+    )
+    .await;
+    assert!(
+        is_success(&r),
+        "pcb_apply_waypoint insert should succeed: {r:?}"
+    );
+    let text = result_text(&r);
+    assert!(text.contains("via (30, 15) via (32, 18)"), "got:\n{text}");
+}
+
+#[tokio::test]
+async fn test_pcb_apply_waypoint_delete_removes_via() {
+    let r = tools::pcb::pcb_apply_waypoint(
+        &cli(),
+        AMP_APCB,
+        "NET_VOUT",
+        "F.Cu",
+        "delete",
+        0,
+        0.0,
+        0.0,
+        0,
+    )
+    .await;
+    assert!(
+        is_success(&r),
+        "pcb_apply_waypoint delete should succeed: {r:?}"
+    );
+    let text = result_text(&r);
+    assert!(!text.contains("via (32, 18)"), "got:\n{text}");
+}
+
+#[tokio::test]
+async fn test_pcb_apply_waypoint_out_of_range_index_reports_error_with_diagnostic_code() {
+    let r = tools::pcb::pcb_apply_waypoint(
+        &cli(),
+        AMP_APCB,
+        "NET_VOUT",
+        "F.Cu",
+        "move",
+        9,
+        1.0,
+        1.0,
+        0,
+    )
+    .await;
+    assert!(
+        !is_success(&r),
+        "an out-of-range index must be a reported error"
+    );
+    let text = result_text(&r);
+    assert!(
+        text.contains("E_PCB_WAYPOINT_NOT_FOUND"),
+        "error text should carry the diagnostic code, got:\n{text}"
+    );
+}
+
+#[tokio::test]
+async fn test_pcb_apply_waypoint_unknown_net_reports_error_with_diagnostic_code() {
+    let r = tools::pcb::pcb_apply_waypoint(
+        &cli(),
+        AMP_APCB,
+        "GHOST_NET",
+        "F.Cu",
+        "move",
+        0,
+        1.0,
+        1.0,
+        0,
+    )
+    .await;
+    assert!(!is_success(&r), "an unknown net must be a reported error");
+    let text = result_text(&r);
+    assert!(
+        text.contains("E_PCB_TRACE_NOT_FOUND"),
+        "error text should carry the diagnostic code, got:\n{text}"
     );
 }

@@ -1573,14 +1573,18 @@ every invocation.
 
 #### PCB (`.apcb`/`.afp`/`.astyle`) MCP tools
 
-`pcb_check`/`pcb_export_svg`/`pcb_route` (`t363.8.1`, M1) and
-`pcb_extract_cpl` (`t363.8.4`, M4) are implemented. `pcb_get_layout`/
-`pcb_apply_move`/`pcb_apply_waypoint` remain design-only, pending
-`TASK-P6-01`'s new `pcb layout --json`/`apply-move`/`apply-waypoint` CLI
-subcommands. See `aelm-mcp/docs/cli-mcp-parity.md` §1a for the CLI ⇔ MCP
-tool mapping table.
+`pcb_check`/`pcb_export_svg`/`pcb_route` (`t363.8.1`, M1),
+`pcb_extract_cpl` (`t363.8.4`, M4), `pcb_get_layout` (`t363.8.2`, P1-08
+§2.5), and `pcb_apply_move`/`pcb_apply_waypoint` (`t363.8.3`, P1-08 §2.6/§2.7)
+are all implemented. See `aelm-mcp/docs/cli-mcp-parity.md` §1a for the CLI ⇔
+MCP tool mapping table.
 
-All 4 implemented tools share the same input shape: `apcb_source`
+`pcb_apply_move`/`pcb_apply_waypoint` are edit tools, not read-only queries —
+they take the source text to edit directly (`aelm_source` /`apcb_source`)
+plus the edit's own parameters, not the `aproj_source`/`scope` shape below;
+see their table rows for the exact argument list.
+
+The other 5 (read-only) tools share the same input shape: `apcb_source`
 (required — the `.apcb` board text every one of these tools operates on)
 plus an optional `aproj_source` for `.aproj pcb_bindings{}` scope
 resolution (`t339.1`/`t339.2`). When `aproj_source` is supplied, its
@@ -1606,9 +1610,9 @@ defeating the purpose of supplying `aproj_source`.
 | `pcb_export_svg` | `pcb export-svg` | Full Stage1-3 pipeline → SVG. Partial autoroute failure still returns the image (antenna-only DRC diagnostics are folded into the underlying CLI call's stderr text, not a separate return channel). No `theme` argument — `aelm pcb export-svg` has no `--theme` flag and always renders on a dark background |
 | `pcb_route` | `pcb route` | Autoroute; returns `JsonEnvelope<{traces: [{net, layer, width, points}], unrouted_nets}>` — `unrouted_nets` is an explicit list (never silently empty) |
 | `pcb_extract_cpl` | `pcb export-cpl` (new, `t363.8.4`) | CPL (component placement list) CSV for pick-and-place: `designator,footprint,x,y,side,rotation`, sorted by designator. A placement that fails to resolve (unknown footprint/base) is never a CSV row; it is reported via the underlying CLI's non-zero exit, whose stderr diagnostics text is appended to the returned CSV after a `--- diagnostics ---` marker (the CLI writes the partial CSV before returning that error, so the row omission is never silent) |
-| `pcb_get_layout` (planned) | `pcb layout --json` (new) | Footprint/pad coordinates, traces, vias, board bounds — mirrors `aelm layout --json`'s pattern for PCB |
-| `pcb_apply_move` (planned) | `pcb apply-move` (new) | Rewrites a footprint's placement in the **`.aelm` `pcb_place:`** hint (`.apcb` has no placement syntax — footprint placement moved to the schematic in `#239`). Same "returns modified source, never mutates input" contract as `apply_move` |
-| `pcb_apply_waypoint` (planned) | `pcb apply-waypoint` (new) | Moves/inserts/deletes a trace's `via (x, y)` waypoint in `.apcb`. `move` wraps the existing `apply_pcb_trace_waypoint_move`; `insert`/`delete` need new Rust functions (not yet implemented) |
+| `pcb_get_layout` | `pcb layout --json` | Full board layout artifact: `footprints[]` (with `pads[]`, each pad's `number`/`x`/`y`/`net`/`layer`), `traces[]` (`net`/`layer`/`polyline`), `vias[]` (`name`/`net`/`x`/`y`/`drill`/`dia`/`layer_range`), `board_bounds` (`min_x`/`min_y`/`max_x`/`max_y`). JSON is the only output mode |
+| `pcb_apply_move` | `pcb apply-move` | Rewrites a footprint's placement in the **`.aelm` `pcb_place:`** hint (`.apcb` has no placement syntax — footprint placement moved to the schematic in `#239`). Same "returns modified source, never mutates input" contract as `apply_move`. Args: `aelm_source` (required), `designator`, `old_x`/`old_y` (mm, current position — needed to shift a relative `pcb_place:` offset), `x`/`y` (mm, new position) |
+| `pcb_apply_waypoint` | `pcb apply-waypoint` | Moves/inserts/deletes a trace's `via (x, y)` waypoint in `.apcb` (`aelm_pcb::apply_pcb_trace_waypoint_{move,insert,delete}_ordinal`). Args: `apcb_source` (required), `net`, `layer`, `op` (`"move"`/`"insert"`/`"delete"`), `index` (0-based waypoint index), `x`/`y` (mm, ignored by `delete`), `trace_ordinal` (0-based, default `0` — disambiguates which `trace <net> <layer>` occurrence to edit when two or more traces share the same net + layer). Errors carry a diagnostic code (`E_PCB_TRACE_NOT_FOUND` / `E_PCB_WAYPOINT_NOT_FOUND`) |
 
 `pcb annotate` (auto-placement) intentionally has **no** planned MCP tool —
 its auto-placement write behavior does not fit the existing `apply_*`

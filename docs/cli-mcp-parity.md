@@ -87,20 +87,15 @@ which is what must be compared against the CLI's exit-code-derived
 | `fields set` | `set_field_display` | `t255` §6.1/§7.2 — sets `visible`/`offset`/`anchor`/... on one instance's `fields {}` entry (reverse-sync); N-03: sole entry point, no separate visibility-only tool. `t270.1` adds `auto_avoid_collision` (CLI `--auto-avoid-collision`, default `false`): when `true`, `props.offset` seeds the BD-FieldDisplay §9.2 candidate search and the best candidate is written instead |
 | `fields suggest` | `suggest_field_placement` | BD-FieldDisplay §9.2 (`t270.1`) — ranked collision-avoiding `offset` candidates for one field label. Read-only; returns `{offset, anchor, conflict_count, conflicts}` per candidate plus an `outcome` string that always states what the search found (including "no collision-free placement exists"). `offset` is in grid units and feeds `set_field_display`'s `props.offset` directly |
 
-### §1a PCB (`pcb_check`/`pcb_export_svg`/`pcb_route`/`pcb_extract_cpl` implemented `t363.8.1`/`t363.8.4`; remainder TASK-P6-01 implementation pending — `t339.7`)
+### §1a PCB (`pcb_check`/`pcb_export_svg`/`pcb_route`/`pcb_extract_cpl`/`pcb_get_layout`/`pcb_apply_move`/`pcb_apply_waypoint` implemented `t363.8.1`/`t363.8.4`/`t363.8.2`/`t363.8.3` — `t339.7`)
 
 I/F design confirmed by the PCB redesign v2 plan (SPEC-04 / ARCH-13, ref.
 `tmp/260905-01-pcb-undo-mcp-if-design.md`, `tmp/260901-03-pcb-redesign-spec.md`
-§4.4). `pcb_check`/`pcb_export_svg`/`pcb_route` (M1, `t363.8.1`) and
-`pcb_extract_cpl` (M4, `t363.8.4`) are now `#[tool(...)]`-annotated in
-`server.rs`. The remaining rows below (`pcb_get_layout`/`pcb_apply_move`/
-`pcb_apply_waypoint`) are **not yet `#[tool(...)]`-annotated** —
-`scripts/check-cli-mcp-parity.sh` therefore does not require them to exist
-yet; this table exists so the doc-drift gate does not later flag them as an
-undocumented *CLI* command once TASK-P6-01 lands the new `pcb` subcommands
-(`layout --json` / `apply-move` / `apply-waypoint`), and so the design is
-recorded before implementation per CLAUDE.md's "MCP Tool Sync" rule (design
-phase must state which tools are affected).
+§4.4). `pcb_check`/`pcb_export_svg`/`pcb_route` (M1, `t363.8.1`),
+`pcb_extract_cpl` (M4, `t363.8.4`), `pcb_get_layout` (`t363.8.2`, P1-08
+§2.5), and `pcb_apply_move`/`pcb_apply_waypoint` (`t363.8.3`, P1-08 §2.6/§2.7)
+are all `#[tool(...)]`-annotated in `server.rs`. Every row in this table is
+now implemented on both the CLI and MCP side.
 
 | CLI command | MCP tool | Notes |
 |---|---|---|
@@ -108,9 +103,9 @@ phase must state which tools are affected).
 | `pcb export-svg` (implemented, `t363.8.1` M1) | `pcb_export_svg` (implemented) | Full Stage1-3 pipeline → SVG. Same `apcb_source`/`aproj_source`/`scope` handling as `pcb_check`. No `theme` arg — `aelm pcb export-svg` has no `--theme` flag and always renders on a dark background |
 | `pcb route` (implemented, `t363.8.1` M1) | `pcb_route` (implemented) | Autoroute; returns `JsonEnvelope<PcbRouteData>` (`traces[]` with `net`/`layer`/`width`/`points`, `unrouted_nets[]`, `diagnostics`). Same `apcb_source`/`aproj_source`/`scope` handling as `pcb_check` |
 | `pcb export-cpl` (implemented, `t363.8.4` M4) | `pcb_extract_cpl` (implemented) | CPL (component placement list) CSV for pick-and-place: `designator,footprint,x,y,side,rotation`, sorted by designator (`aelm_pcb::extract_cpl`). A placement that fails to resolve (unknown footprint/base) is never a CSV row — it is reported via `artifact.placement_errors` (CLI: non-zero exit + stderr text; MCP: the same stderr text appended after a `--- diagnostics ---` marker, since the CLI still writes the partial CSV to disk before returning that error) |
-| `pcb layout --json` (planned, `TASK-P6-01`) | `pcb_get_layout` (planned) | New CLI subcommand mirroring `aelm layout --json`'s pattern for PCB: footprint/pad coordinates, traces, vias, DRC |
-| `pcb apply-move` (planned, `TASK-P6-01`) | `pcb_apply_move` (planned) | Placement rewrite — writes back to the **`.aelm` `pcb_place:`** hint (`.apcb` has no placement syntax, SPEC-02/`#239`), same "return modified source, never mutate input" contract as `apply_move` |
-| `pcb apply-waypoint` (planned, `TASK-P6-01`) | `pcb_apply_waypoint` (planned) | Trace `via (x, y)` waypoint move; `insert`/`delete` ops are designed but have no backing Rust function yet (`crates/aelm-pcb/src/reverse_sync.rs` today only implements `move`) — added to `TASK-P6-01`'s implementation scope |
+| `pcb layout --json` (implemented, `t363.8.2` P1-08 §2.5) | `pcb_get_layout` (implemented) | Full board layout artifact: `footprints[]` (`designator`/`x`/`y`/`side`/`rotation`/`pads[]`, each pad's `number`/`x`/`y`/`net`/`layer`), `traces[]` (`net`/`layer`/`polyline`), `vias[]` (`name`/`net`/`x`/`y`/`drill`/`dia`/`layer_range`), `board_bounds` (`min_x`/`min_y`/`max_x`/`max_y`). JSON is the only output mode (no human-readable rendering, unlike `check`/`route`/`status`). Same `apcb_source`/`aproj_source`/`scope` handling as `pcb_check` |
+| `pcb apply-move` (implemented, `t363.8.3`) | `pcb_apply_move` (implemented) | Placement rewrite — writes back to the **`.aelm` `pcb_place:`** hint (`.apcb` has no placement syntax, SPEC-02/`#239`), same "return modified source, never mutate input" contract as `apply_move`. `aelm pcb apply-move <designator> [<schematic.aelm>] [--stdin] --old-x <mm> --old-y <mm> --x <mm> --y <mm> [-o <file>]`; MCP takes `aelm_source` (required, source text) + `designator`/`old_x`/`old_y`/`x`/`y` |
+| `pcb apply-waypoint` (implemented, `t363.8.3`) | `pcb_apply_waypoint` (implemented) | Move/insert/delete a trace's `via (x, y)` waypoint in `.apcb` (`aelm_pcb::apply_pcb_trace_waypoint_{move,insert,delete}_ordinal`, `crates/aelm-pcb/src/reverse_sync.rs`). `trace_ordinal` (0-based, source order, default `0`) disambiguates which `trace <net> <layer>` occurrence to edit when two or more traces share the same net + layer. `aelm pcb apply-waypoint <net> <layer> <move\|insert\|delete> [<board.apcb>] [--stdin] --index <n> [--x <mm> --y <mm>] [--trace-ordinal <n>] [-o <file>]`; MCP takes `apcb_source` (required, source text) + `net`/`layer`/`op`/`index`/`x`/`y`/`trace_ordinal`. Errors carry a stable diagnostic code (`E_PCB_TRACE_NOT_FOUND` / `E_PCB_WAYPOINT_NOT_FOUND`, `ApcbSyncError::code()`) surfaced via CLI stderr and MCP's error text |
 | `pcb status` (implemented, `t363.7.1` S1) | `pcb_sync_status` (implemented) | Read-only schematic ↔ board synchronization report (`unplaced`/`board_only`/`unknown_nets`/`footprint_changed`/`ratsnest_delta`/`rename_suggestions`), never applies anything. MCP args take `.apcb`/`.aelm`/`.afp` **source text** (unlike the CLI, which takes file paths) — the tool writes them to a private per-call `tempfile::TempDir` before shelling out, same "return structured JSON, never mutate input" contract as the other `*_status`-shaped tools. Exit code 1 (out of sync) is recovered as a normal `Ok` JSON result via `AelmCli::run_json`'s existing non-zero-exit recovery path, matching `check`/`validate` |
 | `pcb footprints` (implemented, `t363.6.4` L4) | see below | Command group (`aelm pcb footprints --help`); the three leaf subcommands below are the actual invocable commands |
 | `pcb footprints list` (implemented, `t363.6.4` L4) | `list_footprints` (implemented) | Enumerate every footprint resolved via the L1a search order (`--afp` > `.aproj footprint_libraries {}` > sibling `.afp` > stdlib). MCP `afp` arg takes `.afp` **source text** (repeat for multiple), written to a private `tempfile::TempDir` before shelling out to `aelm pcb footprints list --json`, mirroring `pcb_sync_status`'s contract |

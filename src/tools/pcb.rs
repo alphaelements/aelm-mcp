@@ -324,6 +324,35 @@ pub async fn pcb_route(
     }
 }
 
+/// `pcb_get_layout` — full board layout artifact as JSON: every placed
+/// footprint (with its world-space pads), every resolved trace polyline,
+/// every via, and the board's bounding box (t363.8.2, P1-08 §2.5).
+///
+/// CLI: `aelm --json pcb layout <board.apcb> [--afp ...] [--aelm ...] \
+/// [--astyle ...] [--scope ...]`
+pub async fn pcb_get_layout(
+    cli: &AelmCli,
+    apcb_source: Option<&str>,
+    aproj_source: Option<&str>,
+    scope: Option<&str>,
+    afp: &[String],
+    aelm_source: Option<&str>,
+    astyle_source: Option<&str>,
+) -> CallToolResult {
+    let files = match write_pcb_inputs(apcb_source, aproj_source, afp, aelm_source, astyle_source) {
+        Ok(f) => f,
+        Err(e) => return error_result(&e),
+    };
+
+    let mut args: Vec<&str> = vec!["--json", "pcb", "layout"];
+    files.push_args(&mut args, aproj_source, scope);
+
+    match cli.run_json(&args, None).await {
+        Ok(v) => json_result(&v),
+        Err(e) => error_result(&e),
+    }
+}
+
 /// `pcb_extract_cpl` — CPL (component placement list) CSV for pick-and-place
 /// (t363.8.4, M4). A placement that fails to resolve is reported via the CLI's
 /// non-zero exit and stderr diagnostics text, not silently dropped from the
@@ -390,6 +419,123 @@ pub async fn pcb_extract_cpl(
             None => text_result(&csv),
         },
         Err(e) => error_result(&CliError::Io(e)),
+    }
+}
+
+/// `pcb_apply_move` — move a footprint by rewriting its `pcb_place:` hint in
+/// the `.aelm` schematic source (`t363.8.3`, P1-08 §2.6). PCB placement is
+/// owned by the schematic, never the `.apcb` board (`.apcb` has no placement
+/// syntax, `#239`/SPEC-02) — this tool never touches (and does not accept) a
+/// `.apcb` source. Returns the rewritten `.aelm`; `aelm_source` itself is
+/// never mutated, mirroring the schematic-side `apply_move` tool's own
+/// "return modified source, never mutate input" contract.
+///
+/// CLI: `aelm pcb apply-move <designator> [<schematic.aelm>] [--stdin] \
+/// --old-x <mm> --old-y <mm> --x <mm> --y <mm>`
+#[allow(
+    clippy::similar_names,
+    reason = "old_x/old_y/x/y coordinate argument names are inherently one character apart"
+)]
+pub async fn pcb_apply_move(
+    cli: &AelmCli,
+    aelm_source: &str,
+    designator: &str,
+    old_x: f64,
+    old_y: f64,
+    x: f64,
+    y: f64,
+) -> CallToolResult {
+    let dir = match TempDir::new() {
+        Ok(d) => d,
+        Err(e) => return error_result(&CliError::Io(e)),
+    };
+    let aelm_path = match write_in(&dir, "schematic.aelm", aelm_source) {
+        Ok(p) => p,
+        Err(e) => return error_result(&e),
+    };
+    let aelm_str = aelm_path.to_string_lossy().into_owned();
+    let (old_xs, old_ys) = (old_x.to_string(), old_y.to_string());
+    let (xs, ys) = (x.to_string(), y.to_string());
+
+    let args: Vec<&str> = vec![
+        "pcb",
+        "apply-move",
+        designator,
+        &aelm_str,
+        "--old-x",
+        &old_xs,
+        "--old-y",
+        &old_ys,
+        "--x",
+        &xs,
+        "--y",
+        &ys,
+    ];
+
+    match cli.run_binary(&args, None).await {
+        Ok(stdout) => text_result(&String::from_utf8_lossy(&stdout)),
+        Err(e) => error_result(&e),
+    }
+}
+
+/// `pcb_apply_waypoint` — move, insert, or delete one `via (x, y)` waypoint of
+/// a guided trace in the `.apcb` board source (`t363.8.3`, P1-08 §2.7). Traces
+/// remain `.apcb`-owned (only placement moved to `.aelm`, `#239`), so this
+/// rewrites the board file. `trace_ordinal` disambiguates which
+/// `trace <net> <layer>` occurrence to edit (0-based, source order) when two
+/// or more traces share the same net + layer.
+///
+/// CLI: `aelm pcb apply-waypoint <net> <layer> <op> [<board.apcb>] [--stdin] \
+/// --index <n> [--x <mm> --y <mm>] [--trace-ordinal <n>]`
+#[allow(
+    clippy::too_many_arguments,
+    clippy::similar_names,
+    reason = "x/y coordinate-pair argument names are inherently one character apart"
+)]
+pub async fn pcb_apply_waypoint(
+    cli: &AelmCli,
+    apcb_source: &str,
+    net: &str,
+    layer: &str,
+    op: &str,
+    index: usize,
+    x: f64,
+    y: f64,
+    trace_ordinal: usize,
+) -> CallToolResult {
+    let dir = match TempDir::new() {
+        Ok(d) => d,
+        Err(e) => return error_result(&CliError::Io(e)),
+    };
+    let apcb_path = match write_in(&dir, "board.apcb", apcb_source) {
+        Ok(p) => p,
+        Err(e) => return error_result(&e),
+    };
+    let apcb_str = apcb_path.to_string_lossy().into_owned();
+    let index_arg = index.to_string();
+    let (xs, ys) = (x.to_string(), y.to_string());
+    let ordinal_arg = trace_ordinal.to_string();
+
+    let args: Vec<&str> = vec![
+        "pcb",
+        "apply-waypoint",
+        net,
+        layer,
+        op,
+        &apcb_str,
+        "--index",
+        &index_arg,
+        "--x",
+        &xs,
+        "--y",
+        &ys,
+        "--trace-ordinal",
+        &ordinal_arg,
+    ];
+
+    match cli.run_binary(&args, None).await {
+        Ok(stdout) => text_result(&String::from_utf8_lossy(&stdout)),
+        Err(e) => error_result(&e),
     }
 }
 
