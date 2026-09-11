@@ -1264,6 +1264,54 @@ Full design rationale: `wiki/Specification/BD-Layout.md` §14.
 
 ---
 
+## §5.4.7 `pcb_footprint:` — PCB Footprint Alternative Selection
+
+PCB artwork placement is authored on the schematic instance, independent of
+`place:`/`mirror:`/`rot:`/`lock:` above — see `pcb_place:` / `pcb_rot:` /
+`pcb_side:` / `pcb_mirror:` / `pcb_lock:` (real-world mm coordinates, board
+side, board-side rotation/mirror/lock). `pcb_footprint:` is one more
+independent instance attribute in that same family: it selects which of the
+part's `footprints { default / alternatives }` names (`BD-PCB-Footprint.md`
+§0) this specific instance resolves to, and does not require `pcb_place:` to
+be present on the same instance.
+
+```aelm
+part Resistor {
+    pins { a: passive @1 b: passive @2 }
+    symbol: resistor
+    footprints { default: "0603" alternatives: ["0402"] }
+}
+module M {
+    instances {
+        R1: Resistor(value: 10k) pcb_place: (10mm, 10mm) pcb_footprint: "0402"
+        R2: Resistor(value: 10k) pcb_place: (20mm, 10mm)   // no override -> "0603"
+    }
+}
+```
+
+Resolution order (highest precedence first):
+
+1. The instance's own `pcb_footprint:` attribute.
+2. The `.aproj` `defaults { footprint: "..." }` value — applies only when
+   that name is itself a valid choice (`default` or an `alternatives` entry)
+   for this part; otherwise it silently does not apply to this part and
+   resolution falls through to step 3.
+3. The part's `footprints.default`.
+
+A `pcb_footprint:` value that is neither the part's `default` nor one of its
+`alternatives` is an **error** (`E_PCB_FOOTPRINT_UNKNOWN_SELECTION`) — no
+silent fallback to the part default. The resolved name is what actually
+reaches placement, DRC (`DRC-PCB-W004` checks it against the loaded `.afp`
+set), CPL export, and the schematic `footprint` field display.
+
+Changing an instance's footprint size (e.g. 0603 -> 0402) can shift a
+`pcb_place:` relative anchor (`pcb_place: R1(dx, dy)` / `pcb_place:
+R1.a(dx, dy)`) that uses this instance as its base — the footprint outline
+that offset is relative to just changed size. Re-check the relative-anchored
+neighbor's clearance after selecting a different footprint.
+
+---
+
 ## §5.5 Custom Symbols (`symbol {}` block)
 
 If a part needs a body shape not covered by the 35 built-ins, declare it inline with a `symbol {}` block alongside `part` and `module`. The block lives at the top level of a `.alib` or `.aelm` file. Seven draw primitives map 1-to-1 with the internal `DrawCommand` enum: `line`, `rect`, `circle`, `arc`, `polyline`, `filled_polygon`, `text`.
