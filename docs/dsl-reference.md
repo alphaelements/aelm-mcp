@@ -1405,11 +1405,22 @@ MCU: block(shape: rect, label: "MCU") {
 }
 ```
 
-**Body outline**: the body is drawn with the outline of its `shape:` — `rect` a rectangle, `rounded_rect` a rectangle with rounded corners, `circle` a circle centred in the allocated area, `hexagon` a hexagon with pointed left/right tips, `cloud` a cloud outline, `parallelogram` a slanted rectangle, and each stereotype shape its own glyph. Drawing, hit-testing, and auto-sizing all resolve the shape from the same registry, so the clickable area and the minimum body size follow the visible outline. A `shape:` outside the lists below is `E_BD_003` (identical code and message in `aelm check`, the WASM `parse`, and the LSP) and the block is never drawn as a rectangle instead.
+**Body outline**: the body is drawn with the outline of its `shape:` — `rect` a rectangle, `rounded_rect` a rectangle with rounded corners, `circle` a circle centred in the allocated area, `hexagon` a hexagon with pointed left/right tips, `cloud` a cloud outline, `parallelogram` a slanted rectangle, each stereotype shape its own glyph, and each schematic-symbol shape its symbol (triangle, circle with a Σ, ground, supply). Drawing, hit-testing, and auto-sizing all resolve the shape from the same registry, so the clickable area and the minimum body size follow the visible outline. A `shape:` outside the lists below is `E_BD_003` (identical code and message in `aelm check`, the WASM `parse`, and the LSP) and the block is never drawn as a rectangle instead.
 
 **Basic shapes** (6): `rect`, `rounded_rect`, `circle`, `hexagon`, `cloud`, `parallelogram`
 
 **Stereotype shapes** (13): `actor`, `database`, `cylinder`, `queue`, `antenna`, `display_monitor`, `sensor`, `server`, `storage_disk`, `oscillator_block`, `signal_generator`, `clock_source`, `noise_source`
+
+**Schematic-symbol shapes** (4): `opamp`, `sum_junction`, `gnd`, `power` — fixed-size glyphs that carry their own implicit pins, so no `ports {}` is needed
+
+| Shape | Glyph | Implicit pins |
+|---|---|---|
+| `opamp` | right-pointing triangle | `in_pos` (left edge, upper), `in_neg` (left edge, lower), `out` (apex) |
+| `sum_junction` | circle with a Σ | `in_left`, `in_top`, `in_bottom`, `out` (right) — all on the circumference |
+| `gnd` | ground symbol: a vertical stem over three horizontal bars that shorten downward | `top` (upper end of the stem) |
+| `power` | supply symbol: a vertical stem under a horizontal bar | `bottom` (lower end of the stem) |
+
+Wire an implicit pin in `connections {}` as `<block>.<pin>`, for example `SUM.out -> AMP.in_pos` or `G1.top -> SUM.in_bottom`. A pin name the shape does not have is a single `DRC-E008` error naming the block and the pin (for example `G1.out` on a `gnd` block); that connection is not drawn and the other connections are.
 
 **Frameless variant** (1, v5+): `none` — draws zero border for the block itself; the label is rendered and doubles as a click/drag handle for selecting the parent group. Electrical integration, local coordinates, and auto-sizing are otherwise identical to a normal `instances {}` nest (see `BD-BlockDiagram` §6.5); only the border is skipped. Use it to visually group instances (e.g. a decoupling-capacitor cluster) without implying a functional block boundary:
 
@@ -1423,6 +1434,43 @@ CLUSTER: block(shape: none, label: "Decoupling") {
 ```
 
 Full spec: `wiki/Specification/BD-BlockDiagram.md` §6.5.
+
+#### Block title line width limit (`W_BD_112`)
+
+Each line of a block's `label:` (lines are separated by `\n`) may be at most
+`TITLE_LINE_MAX_WIDTH_GRID` = **14.4 grid** wide, the width of 40 half-width or 20
+full-width characters (a full-width character counts as two half-width ones). A line
+exactly at the limit is accepted. Every longer line gets its own `W_BD_112` warning
+naming the block, the 1-based line number, the measured width, the limit, and the fix
+(break the line with `\n`); two overlong lines give two warnings. The label is never
+truncated or replaced with `...`: the full text is always drawn. The check reads
+only the label text, so `aelm check` (with or without `--include-geometry`), the WASM
+parse stage and the VS Code Problems panel (LSP) report the same code and count.
+
+```aelm
+BUCK: block(shape: rect, label: "Synchronous Buck Converter\nwith Peak Current Mode Control")
+```
+
+#### Multi-line block titles and explicit block size
+
+A `\n` in a block's `label:` splits the title into lines (an empty line counts as a
+line, so `"A\n\nB"` is three lines). Each line is centred on the block axis and the
+lines are `TITLE_LINE_PITCH_GRID` = **1.0 grid** apart. The title band is
+`TITLE_BAND_GRID` = **1.2 grid** for one line (unchanged from single-line labels) and
+grows by one pitch per extra line: `1.2 + (N - 1) * 1.0`. An auto-sized block is as wide
+as its widest line (not the concatenation) and tall enough to keep every line, the items
+separator, nested children and ports clear of the title band.
+
+`width:` and `height:` (grid units, both required together) fix the block size:
+
+```aelm
+GATE: block(shape: rect, label: "Gate\nDriver\nStage", width: 12, height: 6) place: (0, 0)
+```
+
+An explicit size is never replaced by the auto-scaled one. When the title does not fit,
+`W_BD_113` is reported once (block name, specified size, needed size, fix hint) and the
+title is still drawn in full. Setting only one of `width:` / `height:`, or a value that
+is not a positive number, is `E_BD_114` (error).
 
 #### Block frame style cascade (`border-style`, `stroke_width`)
 
