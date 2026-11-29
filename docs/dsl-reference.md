@@ -374,6 +374,38 @@ use "my_parts/custom_transistor.alib"    // Project-relative path
 
 You can also define `part` directly in the file without `use` statements.
 
+### String Literals and Escape Sequences
+
+Every double-quoted string literal in a `.aelm` / `.alib` file (labels, notes,
+metadata, `display`, ...) decodes these escape sequences. Import paths in
+`use "..."` and string values inside `style { ... }` blocks are not decoded.
+
+| Written | Decoded to |
+|---|---|
+| `\n` | line feed (newline) |
+| `\\` | one backslash |
+| `\"` | one double quote (does not end the literal) |
+
+```aelm
+label: "Line1\nLine2"          // two lines
+label: "say \"hi\""            // say "hi"
+label: "C:\\dir"               // C:\dir
+```
+
+- Decoding is a single left-to-right pass: `"\\n"` is a backslash followed by
+  `n`, not a newline.
+- Any other escape (`\t`, `\u`, `\q`, ...) outside a math fence is an
+  error diagnostic (`E_STR_001`) pointing at the backslash, listing the
+  supported escapes. Write `\\` to get a literal backslash.
+- Balanced `$...$` math fences are exempt: backslashes inside them are kept
+  verbatim, so LaTeX is written with a single backslash
+  (`note "$\frac{a}{b} \nu$"`; `\nu` stays a Greek letter, not a newline).
+  Only text outside the fences is decoded (`"x\n$\omega$"`). A lone `$` with no
+  closing partner does not open a fence.
+- A literal that ends in a lone backslash before the closing quote
+  (`"abc\"`) is reported as an unterminated string literal.
+- Literals cannot span lines; use `\n` for a line break.
+
 ---
 
 ## §3 Part Definition
