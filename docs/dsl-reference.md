@@ -1422,6 +1422,38 @@ CLUSTER: block(shape: none, label: "Decoupling") {
 
 Full spec: `wiki/Specification/BD-BlockDiagram.md` §6.5.
 
+#### Block frame style cascade (`border-style`, `stroke_width`)
+
+A block's frame line width and line style are set in the module's `style {}` block
+and resolve **per key** through four layers, highest priority first:
+
+1. **individual** — a `#NAME { ... }` rule for the block itself
+2. **group** — the `#NAME { ... }` rule of a block that *contains* the block (via
+   `instances {}` or `display {}`); with nested containers the innermost group wins
+3. **global** — the universal `* { ... }` rule
+4. **default** — the historical frame (`0.25` mm, solid)
+
+| Key | Values |
+|-----|--------|
+| `stroke_width` | a finite number strictly greater than `0` (mm), e.g. `0.5mm`; there is no upper bound, so any positive value (`0.000001mm`, `1000mm`) is accepted without a diagnostic |
+| `border-style` | `solid` or `dashed` |
+
+```aelm
+style {
+    * { stroke_width: 0.4mm; }
+    #POWER_DOMAIN { border-style: dashed; }   // group: dashed frame, inherited by its blocks
+    #LDO { stroke_width: 1mm; }               // individual: keeps the group's dashed line
+}
+```
+
+Only the innermost 8 enclosing groups are consulted. An invalid value (`border-style: wavy`,
+`stroke_width: 0`/`-1`/`abc`) is reported as `E_BST_002` at the offending declaration (the
+`#NAME { ... }` line, not the block's) and the next layer applies; an unknown hyphenated key
+(e.g. `border-colour`) is `E_BST_001`; a block nested in more than 8 groups is reported once
+per chain as `W_BST_003`. The CLI, the WASM `parse()` export and the LSP publish the same
+diagnostic codes and counts, and the declarations survive CST round-trip and reverse-sync
+write-back unchanged. Styles never change connectivity or DRC results.
+
 #### Block-local net taps (t73.5)
 
 A `net <NetName>` tap (§4's "nets Block") can be declared inside a
