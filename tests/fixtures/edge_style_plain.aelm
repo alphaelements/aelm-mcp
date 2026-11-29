@@ -1,0 +1,26 @@
+# aelm-version: 0.6.0
+
+module EdgeStyleParity {
+    stereotype: block_diagram
+
+    instances {
+        SRC: block(shape: rect, label: "Source") {
+            ports {
+                out: bidirectional inout
+                fb: bidirectional inout
+            }
+        } place: (0, 0)
+
+        AMP: block(shape: rect, label: "Amp") {
+            ports {
+                inp: bidirectional inout
+                out: bidirectional inout
+            }
+        } place: (16, 0)
+    }
+
+    connections {
+        SRC.out -> AMP.inp
+        AMP.out -> SRC.fb
+    }
+}

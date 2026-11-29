@@ -1,0 +1,31 @@
+# aelm-version: 0.6.0
+module Top {
+    stereotype: block_diagram
+    instances {
+        ALPHA_INST: Alpha place: (0, 0)
+        BETA_INST: Beta place: (20, 0)
+        LOCAL: block(shape: rect, label: "Local Block") place: (40, 0)
+    }
+}
+
+module Alpha {
+    stereotype: block_diagram
+    instances {
+        GAMMA_INST: Gamma place: (0, 0)
+        CORE: block(shape: rect, label: "Alpha Core") place: (20, 0)
+    }
+}
+
+module Beta {
+    stereotype: block_diagram
+    instances {
+        PSU: block(shape: rect, label: "Beta PSU") place: (0, 0)
+    }
+}
+
+module Gamma {
+    stereotype: block_diagram
+    instances {
+        ADC: block(shape: rect, label: "Gamma ADC") place: (0, 0)
+    }
+}

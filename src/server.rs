@@ -174,6 +174,20 @@ pub struct AnalyzeArgs {
     pub module: Option<String>,
 }
 
+/// Arguments for `export_drilldown`. The drill-down depth limit is a fixed
+/// constant of the exporter, so unknown fields (e.g. `max_depth`) are rejected.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DrilldownArgs {
+    /// Path to the top-level `.aelm` file of a hierarchical block diagram. Module
+    /// references are resolved against files next to it, so a path is required
+    /// (source text cannot be used).
+    pub path: String,
+    /// Root module name (default: first module of the file).
+    #[serde(default)]
+    pub module: Option<String>,
+}
+
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct GeometryArgs {
     /// Aelm circuit source (`.aelm` text).
@@ -678,6 +692,18 @@ impl AelmMcpServer {
     )]
     async fn extract_bom(&self, Parameters(a): Parameters<AnalyzeArgs>) -> CallToolResult {
         tools::project::extract_bom(&self.cli, &a.source, a.module.as_deref()).await
+    }
+
+    #[tool(
+        description = "Export a hierarchical block diagram as one SVG per module level. Starting from the \
+         root module, every module reference is followed (fixed depth limit 16; cycles and unresolved \
+         references are reported as diagnostics, not followed). Each parent SVG wraps the blocks of \
+         resolved references in an `<a href=\"<Child>.svg\">` link to the child level's file name. \
+         Returns `data.levels[]` (module, file, depth, parent, parent_block, svg) in breadth-first \
+         order plus `diagnostics` (E_DDN_001 unresolved, E_DDN_002 cycle, E_DDN_003 depth limit)."
+    )]
+    async fn export_drilldown(&self, Parameters(a): Parameters<DrilldownArgs>) -> CallToolResult {
+        tools::drilldown::export_drilldown(&self.cli, &a.path, a.module.as_deref()).await
     }
 
     #[tool(

@@ -1,0 +1,9 @@
+# aelm-version: 0.6.0
+
+module OverlongTitle {
+    stereotype: block_diagram
+
+    instances {
+        BUCK: block(shape: rect, label: "Synchronous Buck Converter With Peak Current Mode\nshort\nIsolated Flyback Controller With Primary Side Regulation") place: (0, 0)
+    }
+}
