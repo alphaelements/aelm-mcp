@@ -853,6 +853,54 @@ on-canvas position — see `aelm-mcp`'s `decoupling_cluster`
 `DecouplingRail`/`RoutedConnection` doc comments for a concrete example
 of the two frames that must not be mixed.
 
+#### `[...]` — per-connection `edge_style` (presentation only)
+
+Append a trailing `[key: value, ...]` block to a connection to change how
+that one connection is **drawn**. The block follows `via:` and precedes
+`note:`. It never changes connectivity: the netlist, DRC results and
+routing topology are identical with or without it, and editing only the
+block does not trigger a re-route.
+
+```aelm
+connections {
+    SRC.out -> AMP.in
+    AMP.out -> SRC.fb [line_style: dashed, arrowhead: triangle, label: "FB"]
+    AMP.out -> LOAD.in via: (20, 4) [endcap: dot, line_width: 2] note: "main path"
+}
+```
+
+| Key | Values | Effect |
+|---|---|---|
+| `arrowhead` | `triangle`, `open`, `diamond`, `circle`, `none` | Marker at the end (`to`) of the connection |
+| `arrowtail` | `triangle`, `open`, `diamond`, `circle`, `none` | Marker at the start (`from`) of the connection |
+| `endcap` | `none`, `dot`, `tick`, `arrow` | Cap drawn at the end of the wire (`dot` draws a filled circle) |
+| `line_style` | `solid`, `dashed`, `dotted` | Stroke pattern; every segment of a bent route is patterned |
+| `line_width` | number `> 0` (e.g. `0.5`, `2`) | Stroke width of that connection |
+| `label` | string (`"\n"` for multiple lines) | Text placed near the route; `""` draws nothing |
+
+Rules:
+
+- The same six keys are accepted by the `[...]` block at the end of a
+  `flow {}` edge. A connection without a block renders byte-for-byte as before.
+- A chain (`A.x -> B.y -> C.z [line_style: dashed]`) applies the block to
+  every connection the chain expands to.
+- Every mistake is a diagnostic with `line:column` and a fix hint; the block
+  is then ignored and the connection is drawn as a plain wire:
+
+| Code | Severity | Cause |
+|---|---|---|
+| `E_EDG_001` | error | Empty block `[]` |
+| `E_EDG_002` | error | Unknown key (e.g. `colour`); the hint lists the valid keys |
+| `E_EDG_003` | error | Unknown value for a known key (e.g. `line_style: wavy`); the hint lists the valid values |
+| `W_EDG_004` | warning | Key given twice; the message states that the last one wins |
+| `E_EDG_005` | error | `line_width` is zero or negative |
+| `W_EDG_006` | warning | Style block on a `==` bundle connection; bundle wires use a fixed style, so the block has no effect |
+
+The CLI (`aelm check`, `aelm render`), the WASM/VS Code extension, the LSP and
+the MCP tools (`validate`, `render_svg`, `render_png`) all go through the same
+parser and renderer, so they report the same diagnostics and draw the same
+connection.
+
 ### nets Block (Named Nets & Net Taps)
 
 Declare a named net once and reuse it across many instances instead of
