@@ -101,9 +101,10 @@ namespace as the block-diagram/connector codes above.
 |------|----------|-------------|-------|
 | E_BD_001 | Error | `flow_node` instance referenced inside a `connections{}` block | `aelm-parser` |
 | E_BD_002 | Error | Electrical `instance.pin` endpoint referenced inside a `flow{}` block | `aelm-parser` |
-| E_BD_003 | Error | `block(...)` primitive missing `shape:` or naming an unknown shape | `aelm-parser` |
+| E_BD_003 | Error | `block(...)` primitive naming an unknown shape (an omitted `shape:` is a rect) | `aelm-parser` |
 | E_BD_004 | Error | `flow_node(...)` primitive missing `shape:` or naming an unknown shape | `aelm-parser` |
 | E_BD_006 | Error | `rot:`/`mirror:` used on an orientation-fixed `block`/`flow_node` primitive | `aelm-parser` |
+| E_BD_007 | Error | Flow endpoint `Block.Item` names a sub-item that the block does not declare in `items {}` / `display {}` | `aelm-parser` |
 | E_BD_107 | Error | `unfold:` set on a part instance instead of a module-reference instance | `aelm-parser` |
 | E_BD_108 | Error | Same-file circular `unfold:` expansion (module X unfolds into Y unfolds into X) | `aelm-parser` |
 | E_BD_109 | *(retired)* | Previously: `unfold:` targets a module resolved only through a `use` import. Retired by t214 — cross-file `unfold:` now expands the same way a same-file target does, so this condition can no longer occur | `aelm-parser` |

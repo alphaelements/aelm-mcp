@@ -1395,7 +1395,7 @@ Two MCP tools assist with converting external SVG artwork into custom `symbol {}
 
 ## §5.6 Block-Diagram Primitives (`block(shape: ...)`)
 
-`block(...)` instances (used inside `stereotype: block_diagram` / `flow_diagram` modules) require a `shape:` argument chosen from a fixed vocabulary — `E_BD_003` rejects any other value.
+`block(...)` instances (used inside `stereotype: block_diagram` / `flow_diagram` modules) take a `shape:` argument chosen from a fixed vocabulary — `E_BD_003` rejects any other value. Omitting `shape:` gives a `rect` with no diagnostic.
 
 ```aelm
 MCU: block(shape: rect, label: "MCU") {
@@ -1404,6 +1404,8 @@ MCU: block(shape: rect, label: "MCU") {
     }
 }
 ```
+
+**Body outline**: the body is drawn with the outline of its `shape:` — `rect` a rectangle, `rounded_rect` a rectangle with rounded corners, `circle` a circle centred in the allocated area, `hexagon` a hexagon with pointed left/right tips, `cloud` a cloud outline, `parallelogram` a slanted rectangle, and each stereotype shape its own glyph. Drawing, hit-testing, and auto-sizing all resolve the shape from the same registry, so the clickable area and the minimum body size follow the visible outline. A `shape:` outside the lists below is `E_BD_003` (identical code and message in `aelm check`, the WASM `parse`, and the LSP) and the block is never drawn as a rectangle instead.
 
 **Basic shapes** (6): `rect`, `rounded_rect`, `circle`, `hexagon`, `cloud`, `parallelogram`
 
