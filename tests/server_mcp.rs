@@ -282,6 +282,60 @@ async fn test_mcp_call_render_svg() {
     client.cancel().await.expect("cancel");
 }
 
+/// MON-004-002: `astyle_source` is part of the `render_svg` / `render_png`
+/// tool contract, and a `block_diagram` drawn through it takes the stylesheet's
+/// colour.
+#[tokio::test]
+async fn test_mcp_call_render_svg_applies_astyle_source_to_a_block_diagram() {
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/mon_blocks.aelm"
+    ))
+    .expect("fixture");
+    let (client, _server) = setup().await;
+    let render = |astyle: Option<&'static str>| {
+        let client = &client;
+        let source = source.clone();
+        async move {
+            let mut args = serde_json::json!({ "source": source });
+            if let Some(astyle) = astyle {
+                args["astyle_source"] = serde_json::Value::String(astyle.to_string());
+            }
+            let result = client
+                .call_tool(
+                    CallToolRequestParams::new("render_svg")
+                        .with_arguments(args.as_object().unwrap().clone()),
+                )
+                .await
+                .expect("call_tool render_svg");
+            assert_eq!(result.is_error, Some(false), "{}", tool_text(&result));
+            tool_text(&result)
+        }
+    };
+
+    let styled = render(Some("#SRC { stroke_color: #ff0000; }\n")).await;
+    let plain = render(None).await;
+
+    assert!(styled.contains("rgb(255,0,0)"));
+    assert!(!plain.contains("rgb(255,0,0)"));
+    client.cancel().await.expect("cancel");
+}
+
+#[tokio::test]
+async fn test_mcp_render_tools_advertise_astyle_source() {
+    let (client, _server) = setup().await;
+    let tools = client.list_all_tools().await.expect("list tools");
+    for name in ["render_svg", "render_png"] {
+        let tool = tools.iter().find(|t| t.name == name).expect(name);
+        let schema = serde_json::Value::Object((*tool.input_schema).clone());
+        assert!(
+            schema["properties"]["astyle_source"].is_object(),
+            "{name} must advertise astyle_source: {schema}"
+        );
+    }
+    client.cancel().await.expect("cancel");
+}
+
 #[tokio::test]
 async fn test_mcp_call_render_png() {
     let (client, _server) = setup().await;
@@ -508,6 +562,74 @@ async fn test_mcp_call_get_dsl_reference() {
         .await
         .expect("call_tool get_dsl_reference");
     assert_eq!(result.is_error, Some(false));
+    client.cancel().await.expect("cancel");
+}
+
+/// EDG-006-006: the served DSL reference documents every `edge_style` key and
+/// value, the diagnostics, and an example, so a client can author one without
+/// reading the source.
+#[tokio::test]
+async fn test_mcp_get_dsl_reference_documents_connection_edge_style() {
+    let (client, _server) = setup().await;
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("get_dsl_reference")
+                .with_arguments(serde_json::json!({}).as_object().unwrap().clone()),
+        )
+        .await
+        .expect("call_tool get_dsl_reference");
+    assert_eq!(result.is_error, Some(false));
+    let text = tool_text(&result);
+    for needle in [
+        "edge_style",
+        "arrowhead",
+        "arrowtail",
+        "endcap",
+        "line_style",
+        "line_width",
+        "label",
+        "triangle",
+        "dashed",
+        "dotted",
+        "E_EDG_001",
+        "E_EDG_002",
+        "E_EDG_003",
+        "W_EDG_004",
+        "E_EDG_005",
+        "-> SRC.fb [line_style: dashed",
+    ] {
+        assert!(text.contains(needle), "dsl-reference misses `{needle}`");
+    }
+    client.cancel().await.expect("cancel");
+}
+
+/// MON-004-002: the served DSL reference says a `block_diagram` is monochrome
+/// by default and how a `.astyle` colours it, including the diagnostics and the
+/// `astyle_source` argument of the render tools.
+#[tokio::test]
+async fn test_mcp_get_dsl_reference_documents_block_diagram_monochrome_and_astyle_colors() {
+    let (client, _server) = setup().await;
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("get_dsl_reference")
+                .with_arguments(serde_json::json!({}).as_object().unwrap().clone()),
+        )
+        .await
+        .expect("call_tool get_dsl_reference");
+    assert_eq!(result.is_error, Some(false));
+    let text = tool_text(&result);
+    for needle in [
+        "Block diagram colors (monochrome default, `.astyle`)",
+        "grey scale",
+        "#NAME { fill_color: #rrggbb; }",
+        "wire { color: #rrggbb; }",
+        "astyle_source",
+        "`E050`",
+        "`E051`",
+        "`E_MON_001`",
+    ] {
+        assert!(text.contains(needle), "dsl-reference misses `{needle}`");
+    }
     client.cancel().await.expect("cancel");
 }
 

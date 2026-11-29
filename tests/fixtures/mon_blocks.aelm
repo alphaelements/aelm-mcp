@@ -1,0 +1,15 @@
+# aelm-version: 0.2.1
+// Golden case 05 — block diagram with multiple stereotype shapes.
+// Verifies: stereotype shape rendering (rect, rounded, circle, hex, cloud, parallelogram).
+module BlockSystem {
+    stereotype: block_diagram
+
+    instances {
+        SRC:    block(shape: rect,         label: "Source")       place: (0, 0)
+        PROC:   block(shape: rounded_rect, label: "Process")      place: SRC.out(8, 0)
+        DEC:    block(shape: hexagon,      label: "Decide")       place: PROC.out(8, 0)
+        OUT:    block(shape: circle,       label: "Sink")         place: DEC.out(8, 0)
+        IN:     block(shape: parallelogram,label: "Input")        place: SRC.out(0, -4)
+        NET:    block(shape: cloud,        label: "Network")      place: OUT.out(8, 0)
+    }
+}

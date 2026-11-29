@@ -50,8 +50,8 @@ which is what must be compared against the CLI's exit-code-derived
 | `check` | `validate` | MCP omits `--strict-feature-version` (see §3) |
 | `fmt` (no `--check`) | `format` | See §3 for the `--check`-only gap |
 | `parse` | `parse` | |
-| `render` / `export-svg` | `render_svg` | via `pipeline --stages render --render-format svg`; partial routing failure still returns the image (see note below table) |
-| `export-png` | `render_png` | via `pipeline --stages render --render-format png`; partial routing failure still returns the image (see note below table) |
+| `render` / `export-svg` | `render_svg` | via `pipeline --stages render --render-format svg`; `--style <file>` is the `astyle_source` argument (`.astyle` text), whose diagnostics (`E050`/`E051`/`E_MON_001`) are appended as text next to the image; partial routing failure still returns the image (see note below table) |
+| `export-png` | `render_png` | via `pipeline --stages render --render-format png`; `--style <file>` is the `astyle_source` argument, same diagnostics as `render_svg`; partial routing failure still returns the image (see note below table) |
 | `symbols render` (no `--params`) | `render_symbol` | See §3 for parametric-symbol gap |
 | `parts list` | `list_parts` | |
 | `parts search` | `search_parts` | |

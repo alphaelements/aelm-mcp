@@ -1552,6 +1552,63 @@ per chain as `W_BST_003`. The CLI, the WASM `parse()` export and the LSP publish
 diagnostic codes and counts, and the declarations survive CST round-trip and reverse-sync
 write-back unchanged. Styles never change connectivity or DRC results.
 
+#### Block diagram colors (monochrome default, `.astyle`)
+
+A module declared `stereotype: block_diagram` (the alias `electrical_block` is the same
+stereotype) is drawn in **grey scale** by default: block frames, connections, arrows,
+text and block bodies are black on white, with R = G = B for every colour. A dark canvas
+(`--theme dark`) uses light-grey ink on a dark-grey canvas. The colour theme
+`stdlib/themes/default.astyle` (green wires and so on) is **not** applied to a
+`block_diagram`. Every other module — `circuit`, `flow_chart`, and a module that merely
+contains blocks without declaring `stereotype: block_diagram` — is drawn exactly as before.
+The only chromatic default is the red error highlight, drawn where a diagnostic marks an
+element.
+
+| Element | Light | Dark |
+|---------|-------|------|
+| Frames, connections, arrows, pin stubs | `#000000` | `#d8d8d8` |
+| Text | `#000000` | `#e6e6e6` |
+| Block body | `#ffffff` | `#ffffff` |
+| Canvas / grid / sub-grid | `#ffffff` / `#dcdcdc` / `#f0f0f0` | `#1e1e1e` / `#444444` / `#333333` |
+
+Add colour by writing a `.astyle` stylesheet next to the `.aelm` (same file stem, or the
+CLI's `--style <file>`; MCP `render_svg` / `render_png` take it as `astyle_source`). Only
+what the stylesheet names leaves the grey scale:
+
+```astyle
+#POWER { fill_color: #ffe0b2; stroke_color: #e65100; }   // one block, instance or group
+wire   { color: #cc0000; }                                // every connection and its arrow
+```
+
+| Rule | Colours |
+|------|---------|
+| `#NAME { fill_color: #rrggbb; }` | the body of the block `NAME` (not the blocks nested inside it) |
+| `#NAME { stroke_color: #rrggbb; }` | the frame of the block `NAME` (not the blocks nested inside it) |
+| `wire { color: #rrggbb; }` | every connection line and arrowhead |
+| `background { color: #rrggbb; }` | the canvas |
+
+`NAME` is a block, instance or group of the diagram at any nesting depth. A colour is
+`#RRGGBB` or `#RRGGBBAA`; `transparent` is also accepted for a colour property. The
+stylesheet is layered on top of the grey theme, so a later rule for the same element wins
+and a stylesheet that colours nothing changes nothing. The same stylesheet applied to a
+module that is not a `block_diagram` behaves as it did before this feature.
+
+Stylesheet problems are reported, never ignored. Every report carries the stylesheet's
+file name and line:
+
+| Code | Severity | Meaning | The diagram is still drawn |
+|------|----------|---------|----------------------------|
+| `E050` | Error | the stylesheet has a syntax error | yes, in grey scale: a syntax error discards the whole stylesheet |
+| `E051` | Error | a colour value is not `#RRGGBB` / `#RRGGBBAA` (`red`, `#12345`) | yes; the bad declaration is skipped, the valid ones apply |
+| `E_MON_001` | Error | a `#NAME` selector names no block, instance or group of the `block_diagram` | yes; the unknown selector is skipped, the valid ones apply |
+
+The CLI (`aelm render`) prints the reports on stderr and exits 0; `aelm pipeline` returns
+them in the JSON envelope's `diagnostics`, sets `success: false` and exits 1, and the MCP
+`render_svg` / `render_png` append them as text next to the returned image (the call is
+not an `isError`). The WASM export `get_group_diagnostics_with_style` and the LSP (for the
+open `.astyle`, checked against the sibling `.aelm`) report the same codes at the same
+lines. `E_MON_001` is only checked for a `block_diagram`.
+
 #### Block-local net taps (t73.5)
 
 A `net <NetName>` tap (§4's "nets Block") can be declared inside a

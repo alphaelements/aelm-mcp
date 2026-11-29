@@ -7,10 +7,16 @@
 
 use rmcp::model::{CallToolResult, Content};
 use serde_json::Value;
+use tempfile::Builder;
 
 use crate::cli_runner::AelmCli;
+use crate::error::CliError;
 
 use super::{diagnostics_text, error_result, svg_result};
+
+/// File name the caller's `.astyle` text is written to, so diagnostics that
+/// name the stylesheet read `style.astyle` rather than a random temp name.
+const STYLE_FILE_NAME: &str = "style.astyle";
 
 /// Map a caller-supplied theme to the CLI's `--theme` value, defaulting to light.
 fn theme_arg(theme: Option<&str>) -> &str {
@@ -37,21 +43,60 @@ fn append_diagnostics(mut result: CallToolResult, env: &Value) -> CallToolResult
     result
 }
 
+/// Run `aelm pipeline --stdin --stages render ... --json`, passing
+/// `astyle_source` (when present) as `--style <file>`.
+///
+/// The stylesheet is materialized in a private temp directory that outlives
+/// the CLI call, then removed on drop.
+async fn run_render_pipeline(
+    cli: &AelmCli,
+    source: &str,
+    astyle_source: Option<&str>,
+    format_args: &[&str],
+    theme: Option<&str>,
+) -> Result<Value, CliError> {
+    let style_dir = match astyle_source {
+        Some(astyle) => {
+            let dir = Builder::new().prefix("aelm-render-").tempdir()?;
+            std::fs::write(dir.path().join(STYLE_FILE_NAME), astyle)?;
+            Some(dir)
+        }
+        None => None,
+    };
+    let style_path = style_dir.as_ref().map(|dir| {
+        dir.path()
+            .join(STYLE_FILE_NAME)
+            .to_string_lossy()
+            .into_owned()
+    });
+
+    let mut args: Vec<&str> = vec!["pipeline", "--stdin"];
+    if let Some(path) = &style_path {
+        args.extend(["--style", path]);
+    }
+    args.extend(["--stages", "render"]);
+    args.extend_from_slice(format_args);
+    args.extend(["--theme", theme_arg(theme), "--json"]);
+    cli.run_json(&args, Some(source)).await
+}
+
 /// `render_svg` — render a circuit to SVG.
-/// CLI: `aelm pipeline --stdin --stages render --render-format svg --json`
-pub async fn render_svg(cli: &AelmCli, source: &str, theme: Option<&str>) -> CallToolResult {
-    let args = [
-        "pipeline",
-        "--stdin",
-        "--stages",
-        "render",
-        "--render-format",
-        "svg",
-        "--theme",
-        theme_arg(theme),
-        "--json",
-    ];
-    match cli.run_json(&args, Some(source)).await {
+/// CLI: `aelm pipeline --stdin [--style <astyle>] --stages render --render-format svg --json`
+pub async fn render_svg(
+    cli: &AelmCli,
+    source: &str,
+    astyle_source: Option<&str>,
+    theme: Option<&str>,
+) -> CallToolResult {
+    match run_render_pipeline(
+        cli,
+        source,
+        astyle_source,
+        &["--render-format", "svg"],
+        theme,
+    )
+    .await
+    {
         Ok(env) => match render_field(&env, "image_base64") {
             Some(svg) => append_diagnostics(svg_result(svg), &env),
             None => CallToolResult::error(vec![Content::text(
@@ -63,28 +108,17 @@ pub async fn render_svg(cli: &AelmCli, source: &str, theme: Option<&str>) -> Cal
 }
 
 /// `render_png` — render a circuit to PNG (base64 image content).
-/// CLI: `aelm pipeline --stdin --stages render --render-format png --dpi <dpi> --json`
+/// CLI: `aelm pipeline --stdin [--style <astyle>] --stages render --render-format png --dpi <dpi> --json`
 pub async fn render_png(
     cli: &AelmCli,
     source: &str,
+    astyle_source: Option<&str>,
     dpi: Option<u32>,
     theme: Option<&str>,
 ) -> CallToolResult {
     let dpi_str = dpi.unwrap_or(150).to_string();
-    let args = [
-        "pipeline",
-        "--stdin",
-        "--stages",
-        "render",
-        "--render-format",
-        "png",
-        "--dpi",
-        &dpi_str,
-        "--theme",
-        theme_arg(theme),
-        "--json",
-    ];
-    match cli.run_json(&args, Some(source)).await {
+    let format_args = ["--render-format", "png", "--dpi", &dpi_str];
+    match run_render_pipeline(cli, source, astyle_source, &format_args, theme).await {
         Ok(env) => match render_field(&env, "image_base64") {
             // pipeline already base64-encodes PNG bytes — pass through.
             Some(b64) => {

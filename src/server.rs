@@ -45,9 +45,26 @@ pub struct RenderArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RenderSvgArgs {
+    /// Aelm circuit source (`.aelm` text).
+    pub source: String,
+    /// `.astyle` stylesheet text applied to the render, e.g. domain colors
+    /// for a `block_diagram`. Omit to render with the default style.
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+    /// Theme: `light` (default) or `dark`.
+    #[serde(default)]
+    pub theme: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RenderPngArgs {
     /// Aelm circuit source (`.aelm` text).
     pub source: String,
+    /// `.astyle` stylesheet text applied to the render, e.g. domain colors
+    /// for a `block_diagram`. Omit to render with the default style.
+    #[serde(default)]
+    pub astyle_source: Option<String>,
     /// PNG resolution in DPI (default 150).
     #[serde(default)]
     pub dpi: Option<u32>,
@@ -549,15 +566,30 @@ impl AelmMcpServer {
     }
 
     #[tool(
-        description = "Render a circuit to an SVG image (returns SVG text and an inline image)."
+        description = "Render a circuit to an SVG image (returns SVG text and an inline image). Pass astyle_source to apply a .astyle stylesheet (e.g. domain colors on a block_diagram, which is monochrome by default)."
     )]
-    async fn render_svg(&self, Parameters(a): Parameters<RenderArgs>) -> CallToolResult {
-        tools::render::render_svg(&self.cli, &a.source, a.theme.as_deref()).await
+    async fn render_svg(&self, Parameters(a): Parameters<RenderSvgArgs>) -> CallToolResult {
+        tools::render::render_svg(
+            &self.cli,
+            &a.source,
+            a.astyle_source.as_deref(),
+            a.theme.as_deref(),
+        )
+        .await
     }
 
-    #[tool(description = "Render a circuit to a PNG image (returns an inline image).")]
+    #[tool(
+        description = "Render a circuit to a PNG image (returns an inline image). Pass astyle_source to apply a .astyle stylesheet (e.g. domain colors on a block_diagram, which is monochrome by default)."
+    )]
     async fn render_png(&self, Parameters(a): Parameters<RenderPngArgs>) -> CallToolResult {
-        tools::render::render_png(&self.cli, &a.source, a.dpi, a.theme.as_deref()).await
+        tools::render::render_png(
+            &self.cli,
+            &a.source,
+            a.astyle_source.as_deref(),
+            a.dpi,
+            a.theme.as_deref(),
+        )
+        .await
     }
 
     #[tool(
