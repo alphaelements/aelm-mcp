@@ -1609,6 +1609,90 @@ not an `isError`). The WASM export `get_group_diagnostics_with_style` and the LS
 open `.astyle`, checked against the sibling `.aelm`) report the same codes at the same
 lines. `E_MON_001` is only checked for a `block_diagram`.
 
+#### Drill-down SVG export (`aelm export-drilldown` / MCP `export_drilldown`)
+
+A hierarchical block diagram — a `block_diagram` module whose blocks are module
+references (`ALPHA_INST: Alpha`, or the cross-file form `UART: board.UartLogic`) — is
+exported as **one SVG per module level**. The root module is level 1; every module reached
+by following references is another level. Each reference block in a parent SVG is wrapped
+in a link to the child level's file, so the SVGs can be opened and navigated from a browser.
+
+```
+aelm export-drilldown <INPUT> --out-dir <DIR> [-m <ROOT_MODULE>] [-s <STYLE.astyle>] [--json]
+```
+
+| Argument | Meaning |
+|----------|---------|
+| `INPUT` | Top-level `.aelm` file. Cross-file references resolve against the same `use` / `.aproj` rules as `aelm render` |
+| `--out-dir <DIR>` | Output directory, created if missing. Required |
+| `-m`, `--module <NAME>` | Root module (default: the file's top module, as for `aelm render`) |
+| `-s`, `--style <FILE>` | `.astyle` applied to every level |
+| `--json` | Print the result envelope on stdout instead of text on stderr |
+
+There is **no depth option**: the depth limit is the fixed constant 16 (the root is depth 1).
+`--max-depth` (or an MCP `max_depth` argument) is rejected as an unknown argument.
+
+**Files and links**
+
+- One file per module: `<Module>.svg` in `--out-dir`. Characters other than `A-Z a-z 0-9 _ -`
+  in a module name become `_`; names that collide case-insensitively get `-2`, `-3`, ...
+  (`Foo.svg`, `foo-2.svg`). A module referenced from several blocks is one level and one file;
+  its parent is the first reference in breadth-first, source order.
+- Levels are written in breadth-first order, so the root is first.
+- A block of a resolved reference is wrapped in `<a id="blk-<BLOCK>" href="<Child>.svg">`. The
+  `href` is the bare file name (never an absolute path or a directory), so the output
+  directory can be moved or served as is. Blocks that are not module references, and
+  references that are not followed (see the table below), get **no** link.
+- The output is deterministic: the same input yields the same file names and the same bytes.
+
+**Diagnostics.** A reference that cannot be followed is reported once, the rest of the
+hierarchy is still exported, and the block gets no link. Each diagnostic has the source
+`line:column` of the offending reference and a `hint:`.
+
+| Code | Severity | Raised when |
+|------|----------|-------------|
+| `E_DDN_001` | Warning | a reference names a module that is neither defined nor imported |
+| `E_DDN_002` | Warning | a reference closes a cycle (`A -> B -> A`; a module that references itself is `A -> A`); the message carries the path |
+| `E_DDN_003` | Warning | a reference would be deeper than 16; the message names the limit and the module |
+| `E_DDN_004` | Error | the output directory or a file cannot be written (the message names the path) |
+
+Exit codes: `0` when every level was written, including when only warnings were reported;
+`1` when the root cannot be parsed or selected (no SVG is written) or a level has routing /
+`bind` errors (the SVGs are still written); `3` for an unreadable input (the message names
+the path) or an unwritable output directory; `2` for an unknown option.
+
+**`--json` result** (`{ success, data, diagnostics }` envelope; `diagnostics` are the same
+`code` / `severity` / `message` / `span` entries as every other command):
+
+```json
+{
+  "success": true,
+  "data": {
+    "input": "top.aelm",
+    "out_dir": "out",
+    "root": "Top",
+    "files": ["Top.svg", "Alpha.svg"],
+    "levels": [
+      { "module": "Top",   "file": "Top.svg",   "depth": 1, "parent": null,  "parent_block": null },
+      { "module": "Alpha", "file": "Alpha.svg", "depth": 2, "parent": "Top", "parent_block": "ALPHA_INST" }
+    ]
+  },
+  "diagnostics": []
+}
+```
+
+`levels` is in output order; `parent` / `parent_block` name the referencing module and block
+(`null` for the root). The SVG text is not inlined — each level is the file `file` in `out_dir`.
+When the root cannot be parsed the envelope has `success: false`, empty `levels` and `files`,
+and the process exits `1`.
+
+**MCP `export_drilldown`** takes `path` (the top-level `.aelm` file — a path, not source text,
+because references resolve against sibling files) and optional `module`. It runs the command
+above into a private temporary directory and returns the same envelope with two changes: each
+`levels[]` entry gains `svg` (the exact text of the file the CLI would write) and `data.out_dir`
+is removed. A missing or unreadable `path` is a tool error that names the path; an unparseable
+root is a tool error carrying the envelope's diagnostics.
+
 #### Block-local net taps (t73.5)
 
 A `net <NetName>` tap (§4's "nets Block") can be declared inside a

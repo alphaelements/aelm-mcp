@@ -3,6 +3,16 @@
 Format: [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`export_drilldown` tool.** Exports a hierarchical block diagram as one
+  linked SVG per module level by running `aelm export-drilldown --json`; returns
+  the CLI envelope with each level's `svg` attached. Takes a file `path` and an
+  optional `module`; there is no depth parameter (the limit is fixed at 16) and
+  an unknown parameter such as `max_depth` is rejected.
+
 ## [0.7.2] - 2026-08-26
 
 ### Added

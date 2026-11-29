@@ -159,7 +159,7 @@ You should see a JSON response with `"serverInfo"` and `"capabilities"`.
 | Category | Tools |
 |---|---|
 | **Parse & validate** | `parse`, `validate`, `format` |
-| **Render** | `render_svg`, `render_png`, `render_symbol`, `render_batch`, `preview_style` |
+| **Render** | `render_svg`, `render_png`, `render_symbol`, `render_batch`, `preview_style`, `export_drilldown` |
 | **Library** | `list_parts`, `search_parts`, `get_part_info`, `list_symbols`, `get_symbol_info`, `list_examples`, `get_example`, `validate_library`, `fork_module` |
 | **Analysis** | `analyze_project`, `analyze_geometry`, `extract_netlist`, `extract_bom`, `analyze_connectivity`, `extract_subcircuit`, `diff_circuits`, `find_similar_circuits` |
 | **Edit** | `apply_move`, `apply_rotate`, `apply_mirror`, `apply_add_connection`, `apply_delete_connection`, `apply_create_group`, `apply_ungroup` |
