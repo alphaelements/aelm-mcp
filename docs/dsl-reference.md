@@ -374,6 +374,38 @@ use "my_parts/custom_transistor.alib"    // Project-relative path
 
 You can also define `part` directly in the file without `use` statements.
 
+### String Literals and Escape Sequences
+
+Every double-quoted string literal in a `.aelm` / `.alib` file (labels, notes,
+metadata, `display`, ...) decodes these escape sequences. Import paths in
+`use "..."` and string values inside `style { ... }` blocks are not decoded.
+
+| Written | Decoded to |
+|---|---|
+| `\n` | line feed (newline) |
+| `\\` | one backslash |
+| `\"` | one double quote (does not end the literal) |
+
+```aelm
+label: "Line1\nLine2"          // two lines
+label: "say \"hi\""            // say "hi"
+label: "C:\\dir"               // C:\dir
+```
+
+- Decoding is a single left-to-right pass: `"\\n"` is a backslash followed by
+  `n`, not a newline.
+- Any other escape (`\t`, `\u`, `\q`, ...) outside a math fence is an
+  error diagnostic (`E_STR_001`) pointing at the backslash, listing the
+  supported escapes. Write `\\` to get a literal backslash.
+- Balanced `$...$` math fences are exempt: backslashes inside them are kept
+  verbatim, so LaTeX is written with a single backslash
+  (`note "$\frac{a}{b} \nu$"`; `\nu` stays a Greek letter, not a newline).
+  Only text outside the fences is decoded (`"x\n$\omega$"`). A lone `$` with no
+  closing partner does not open a fence.
+- A literal that ends in a lone backslash before the closing quote
+  (`"abc\"`) is reported as an unterminated string literal.
+- Literals cannot span lines; use `\n` for a line break.
+
 ---
 
 ## §3 Part Definition
@@ -821,6 +853,54 @@ on-canvas position — see `aelm-mcp`'s `decoupling_cluster`
 `DecouplingRail`/`RoutedConnection` doc comments for a concrete example
 of the two frames that must not be mixed.
 
+#### `[...]` — per-connection `edge_style` (presentation only)
+
+Append a trailing `[key: value, ...]` block to a connection to change how
+that one connection is **drawn**. The block follows `via:` and precedes
+`note:`. It never changes connectivity: the netlist, DRC results and
+routing topology are identical with or without it, and editing only the
+block does not trigger a re-route.
+
+```aelm
+connections {
+    SRC.out -> AMP.in
+    AMP.out -> SRC.fb [line_style: dashed, arrowhead: triangle, label: "FB"]
+    AMP.out -> LOAD.in via: (20, 4) [endcap: dot, line_width: 2] note: "main path"
+}
+```
+
+| Key | Values | Effect |
+|---|---|---|
+| `arrowhead` | `triangle`, `open`, `diamond`, `circle`, `none` | Marker at the end (`to`) of the connection |
+| `arrowtail` | `triangle`, `open`, `diamond`, `circle`, `none` | Marker at the start (`from`) of the connection |
+| `endcap` | `none`, `dot`, `tick`, `arrow` | Cap drawn at the end of the wire (`dot` draws a filled circle) |
+| `line_style` | `solid`, `dashed`, `dotted` | Stroke pattern; every segment of a bent route is patterned |
+| `line_width` | number `> 0` (e.g. `0.5`, `2`) | Stroke width of that connection |
+| `label` | string (`"\n"` for multiple lines) | Text placed near the route; `""` draws nothing |
+
+Rules:
+
+- The same six keys are accepted by the `[...]` block at the end of a
+  `flow {}` edge. A connection without a block renders byte-for-byte as before.
+- A chain (`A.x -> B.y -> C.z [line_style: dashed]`) applies the block to
+  every connection the chain expands to.
+- Every mistake is a diagnostic with `line:column` and a fix hint; the block
+  is then ignored and the connection is drawn as a plain wire:
+
+| Code | Severity | Cause |
+|---|---|---|
+| `E_EDG_001` | error | Empty block `[]` |
+| `E_EDG_002` | error | Unknown key (e.g. `colour`); the hint lists the valid keys |
+| `E_EDG_003` | error | Unknown value for a known key (e.g. `line_style: wavy`); the hint lists the valid values |
+| `W_EDG_004` | warning | Key given twice; the message states that the last one wins |
+| `E_EDG_005` | error | `line_width` is zero or negative |
+| `W_EDG_006` | warning | Style block on a `==` bundle connection; bundle wires use a fixed style, so the block has no effect |
+
+The CLI (`aelm check`, `aelm render`), the WASM/VS Code extension, the LSP and
+the MCP tools (`validate`, `render_svg`, `render_png`) all go through the same
+parser and renderer, so they report the same diagnostics and draw the same
+connection.
+
 ### nets Block (Named Nets & Net Taps)
 
 Declare a named net once and reuse it across many instances instead of
@@ -1264,54 +1344,6 @@ Full design rationale: `wiki/Specification/BD-Layout.md` §14.
 
 ---
 
-## §5.4.7 `pcb_footprint:` — PCB Footprint Alternative Selection
-
-PCB artwork placement is authored on the schematic instance, independent of
-`place:`/`mirror:`/`rot:`/`lock:` above — see `pcb_place:` / `pcb_rot:` /
-`pcb_side:` / `pcb_mirror:` / `pcb_lock:` (real-world mm coordinates, board
-side, board-side rotation/mirror/lock). `pcb_footprint:` is one more
-independent instance attribute in that same family: it selects which of the
-part's `footprints { default / alternatives }` names (`BD-PCB-Footprint.md`
-§0) this specific instance resolves to, and does not require `pcb_place:` to
-be present on the same instance.
-
-```aelm
-part Resistor {
-    pins { a: passive @1 b: passive @2 }
-    symbol: resistor
-    footprints { default: "0603" alternatives: ["0402"] }
-}
-module M {
-    instances {
-        R1: Resistor(value: 10k) pcb_place: (10mm, 10mm) pcb_footprint: "0402"
-        R2: Resistor(value: 10k) pcb_place: (20mm, 10mm)   // no override -> "0603"
-    }
-}
-```
-
-Resolution order (highest precedence first):
-
-1. The instance's own `pcb_footprint:` attribute.
-2. The `.aproj` `defaults { footprint: "..." }` value — applies only when
-   that name is itself a valid choice (`default` or an `alternatives` entry)
-   for this part; otherwise it silently does not apply to this part and
-   resolution falls through to step 3.
-3. The part's `footprints.default`.
-
-A `pcb_footprint:` value that is neither the part's `default` nor one of its
-`alternatives` is an **error** (`E_PCB_FOOTPRINT_UNKNOWN_SELECTION`) — no
-silent fallback to the part default. The resolved name is what actually
-reaches placement, DRC (`DRC-PCB-W004` checks it against the loaded `.afp`
-set), CPL export, and the schematic `footprint` field display.
-
-Changing an instance's footprint size (e.g. 0603 -> 0402) can shift a
-`pcb_place:` relative anchor (`pcb_place: R1(dx, dy)` / `pcb_place:
-R1.a(dx, dy)`) that uses this instance as its base — the footprint outline
-that offset is relative to just changed size. Re-check the relative-anchored
-neighbor's clearance after selecting a different footprint.
-
----
-
 ## §5.5 Custom Symbols (`symbol {}` block)
 
 If a part needs a body shape not covered by the 35 built-ins, declare it inline with a `symbol {}` block alongside `part` and `module`. The block lives at the top level of a `.alib` or `.aelm` file. Seven draw primitives map 1-to-1 with the internal `DrawCommand` enum: `line`, `rect`, `circle`, `arc`, `polyline`, `filled_polygon`, `text`.
@@ -1411,7 +1443,7 @@ Two MCP tools assist with converting external SVG artwork into custom `symbol {}
 
 ## §5.6 Block-Diagram Primitives (`block(shape: ...)`)
 
-`block(...)` instances (used inside `stereotype: block_diagram` / `flow_diagram` modules) require a `shape:` argument chosen from a fixed vocabulary — `E_BD_003` rejects any other value.
+`block(...)` instances (used inside `stereotype: block_diagram` / `flow_diagram` modules) take a `shape:` argument chosen from a fixed vocabulary — `E_BD_003` rejects any other value. Omitting `shape:` gives a `rect` with no diagnostic.
 
 ```aelm
 MCU: block(shape: rect, label: "MCU") {
@@ -1421,9 +1453,22 @@ MCU: block(shape: rect, label: "MCU") {
 }
 ```
 
+**Body outline**: the body is drawn with the outline of its `shape:` — `rect` a rectangle, `rounded_rect` a rectangle with rounded corners, `circle` a circle centred in the allocated area, `hexagon` a hexagon with pointed left/right tips, `cloud` a cloud outline, `parallelogram` a slanted rectangle, each stereotype shape its own glyph, and each schematic-symbol shape its symbol (triangle, circle with a Σ, ground, supply). Drawing, hit-testing, and auto-sizing all resolve the shape from the same registry, so the clickable area and the minimum body size follow the visible outline. A `shape:` outside the lists below is `E_BD_003` (identical code and message in `aelm check`, the WASM `parse`, and the LSP) and the block is never drawn as a rectangle instead.
+
 **Basic shapes** (6): `rect`, `rounded_rect`, `circle`, `hexagon`, `cloud`, `parallelogram`
 
 **Stereotype shapes** (13): `actor`, `database`, `cylinder`, `queue`, `antenna`, `display_monitor`, `sensor`, `server`, `storage_disk`, `oscillator_block`, `signal_generator`, `clock_source`, `noise_source`
+
+**Schematic-symbol shapes** (4): `opamp`, `sum_junction`, `gnd`, `power` — fixed-size glyphs that carry their own implicit pins, so no `ports {}` is needed
+
+| Shape | Glyph | Implicit pins |
+|---|---|---|
+| `opamp` | right-pointing triangle | `in_pos` (left edge, upper), `in_neg` (left edge, lower), `out` (apex) |
+| `sum_junction` | circle with a Σ | `in_left`, `in_top`, `in_bottom`, `out` (right) — all on the circumference |
+| `gnd` | ground symbol: a vertical stem over three horizontal bars that shorten downward | `top` (upper end of the stem) |
+| `power` | supply symbol: a vertical stem under a horizontal bar | `bottom` (lower end of the stem) |
+
+Wire an implicit pin in `connections {}` as `<block>.<pin>`, for example `SUM.out -> AMP.in_pos` or `G1.top -> SUM.in_bottom`. A pin name the shape does not have is a single `DRC-E008` error naming the block and the pin (for example `G1.out` on a `gnd` block); that connection is not drawn and the other connections are.
 
 **Frameless variant** (1, v5+): `none` — draws zero border for the block itself; the label is rendered and doubles as a click/drag handle for selecting the parent group. Electrical integration, local coordinates, and auto-sizing are otherwise identical to a normal `instances {}` nest (see `BD-BlockDiagram` §6.5); only the border is skipped. Use it to visually group instances (e.g. a decoupling-capacitor cluster) without implying a functional block boundary:
 
@@ -1437,6 +1482,216 @@ CLUSTER: block(shape: none, label: "Decoupling") {
 ```
 
 Full spec: `wiki/Specification/BD-BlockDiagram.md` §6.5.
+
+#### Block title line width limit (`W_BD_112`)
+
+Each line of a block's `label:` (lines are separated by `\n`) may be at most
+`TITLE_LINE_MAX_WIDTH_GRID` = **14.4 grid** wide, the width of 40 half-width or 20
+full-width characters (a full-width character counts as two half-width ones). A line
+exactly at the limit is accepted. Every longer line gets its own `W_BD_112` warning
+naming the block, the 1-based line number, the measured width, the limit, and the fix
+(break the line with `\n`); two overlong lines give two warnings. The label is never
+truncated or replaced with `...`: the full text is always drawn. The check reads
+only the label text, so `aelm check` (with or without `--include-geometry`), the WASM
+parse stage and the VS Code Problems panel (LSP) report the same code and count.
+
+```aelm
+BUCK: block(shape: rect, label: "Synchronous Buck Converter\nwith Peak Current Mode Control")
+```
+
+#### Multi-line block titles and explicit block size
+
+A `\n` in a block's `label:` splits the title into lines (an empty line counts as a
+line, so `"A\n\nB"` is three lines). Each line is centred on the block axis and the
+lines are `TITLE_LINE_PITCH_GRID` = **1.0 grid** apart. The title band is
+`TITLE_BAND_GRID` = **1.2 grid** for one line (unchanged from single-line labels) and
+grows by one pitch per extra line: `1.2 + (N - 1) * 1.0`. An auto-sized block is as wide
+as its widest line (not the concatenation) and tall enough to keep every line, the items
+separator, nested children and ports clear of the title band.
+
+`width:` and `height:` (grid units, both required together) fix the block size:
+
+```aelm
+GATE: block(shape: rect, label: "Gate\nDriver\nStage", width: 12, height: 6) place: (0, 0)
+```
+
+An explicit size is never replaced by the auto-scaled one. When the title does not fit,
+`W_BD_113` is reported once (block name, specified size, needed size, fix hint) and the
+title is still drawn in full. Setting only one of `width:` / `height:`, or a value that
+is not a positive number, is `E_BD_114` (error).
+
+#### Block frame style cascade (`border-style`, `stroke_width`)
+
+A block's frame line width and line style are set in the module's `style {}` block
+and resolve **per key** through four layers, highest priority first:
+
+1. **individual** — a `#NAME { ... }` rule for the block itself
+2. **group** — the `#NAME { ... }` rule of a block that *contains* the block (via
+   `instances {}` or `display {}`); with nested containers the innermost group wins
+3. **global** — the universal `* { ... }` rule
+4. **default** — the historical frame (`0.25` mm, solid)
+
+| Key | Values |
+|-----|--------|
+| `stroke_width` | a finite number strictly greater than `0` (mm), e.g. `0.5mm`; there is no upper bound, so any positive value (`0.000001mm`, `1000mm`) is accepted without a diagnostic |
+| `border-style` | `solid` or `dashed` |
+
+```aelm
+style {
+    * { stroke_width: 0.4mm; }
+    #POWER_DOMAIN { border-style: dashed; }   // group: dashed frame, inherited by its blocks
+    #LDO { stroke_width: 1mm; }               // individual: keeps the group's dashed line
+}
+```
+
+Only the innermost 8 enclosing groups are consulted. An invalid value (`border-style: wavy`,
+`stroke_width: 0`/`-1`/`abc`) is reported as `E_BST_002` at the offending declaration (the
+`#NAME { ... }` line, not the block's) and the next layer applies; an unknown hyphenated key
+(e.g. `border-colour`) is `E_BST_001`; a block nested in more than 8 groups is reported once
+per chain as `W_BST_003`. The CLI, the WASM `parse()` export and the LSP publish the same
+diagnostic codes and counts, and the declarations survive CST round-trip and reverse-sync
+write-back unchanged. Styles never change connectivity or DRC results.
+
+#### Block diagram colors (monochrome default, `.astyle`)
+
+A module declared `stereotype: block_diagram` (the alias `electrical_block` is the same
+stereotype) is drawn in **grey scale** by default: block frames, connections, arrows,
+text and block bodies are black on white, with R = G = B for every colour. A dark canvas
+(`--theme dark`) uses light-grey ink on a dark-grey canvas. The colour theme
+`stdlib/themes/default.astyle` (green wires and so on) is **not** applied to a
+`block_diagram`. Every other module — `circuit`, `flow_chart`, and a module that merely
+contains blocks without declaring `stereotype: block_diagram` — is drawn exactly as before.
+The only chromatic default is the red error highlight, drawn where a diagnostic marks an
+element.
+
+| Element | Light | Dark |
+|---------|-------|------|
+| Frames, connections, arrows, pin stubs | `#000000` | `#d8d8d8` |
+| Text | `#000000` | `#e6e6e6` |
+| Block body | `#ffffff` | `#ffffff` |
+| Canvas / grid / sub-grid | `#ffffff` / `#dcdcdc` / `#f0f0f0` | `#1e1e1e` / `#444444` / `#333333` |
+
+Add colour by writing a `.astyle` stylesheet next to the `.aelm` (same file stem, or the
+CLI's `--style <file>`; MCP `render_svg` / `render_png` take it as `astyle_source`). Only
+what the stylesheet names leaves the grey scale:
+
+```astyle
+#POWER { fill_color: #ffe0b2; stroke_color: #e65100; }   // one block, instance or group
+wire   { color: #cc0000; }                                // every connection and its arrow
+```
+
+| Rule | Colours |
+|------|---------|
+| `#NAME { fill_color: #rrggbb; }` | the body of the block `NAME` (not the blocks nested inside it) |
+| `#NAME { stroke_color: #rrggbb; }` | the frame of the block `NAME` (not the blocks nested inside it) |
+| `wire { color: #rrggbb; }` | every connection line and arrowhead |
+| `background { color: #rrggbb; }` | the canvas |
+
+`NAME` is a block, instance or group of the diagram at any nesting depth. A colour is
+`#RRGGBB` or `#RRGGBBAA`; `transparent` is also accepted for a colour property. The
+stylesheet is layered on top of the grey theme, so a later rule for the same element wins
+and a stylesheet that colours nothing changes nothing. The same stylesheet applied to a
+module that is not a `block_diagram` behaves as it did before this feature.
+
+Stylesheet problems are reported, never ignored. Every report carries the stylesheet's
+file name and line:
+
+| Code | Severity | Meaning | The diagram is still drawn |
+|------|----------|---------|----------------------------|
+| `E050` | Error | the stylesheet has a syntax error | yes, in grey scale: a syntax error discards the whole stylesheet |
+| `E051` | Error | a colour value is not `#RRGGBB` / `#RRGGBBAA` (`red`, `#12345`) | yes; the bad declaration is skipped, the valid ones apply |
+| `E_MON_001` | Error | a `#NAME` selector names no block, instance or group of the `block_diagram` | yes; the unknown selector is skipped, the valid ones apply |
+
+The CLI (`aelm render`) prints the reports on stderr and exits 0; `aelm pipeline` returns
+them in the JSON envelope's `diagnostics`, sets `success: false` and exits 1, and the MCP
+`render_svg` / `render_png` append them as text next to the returned image (the call is
+not an `isError`). The WASM export `get_group_diagnostics_with_style` and the LSP (for the
+open `.astyle`, checked against the sibling `.aelm`) report the same codes at the same
+lines. `E_MON_001` is only checked for a `block_diagram`.
+
+#### Drill-down SVG export (`aelm export-drilldown` / MCP `export_drilldown`)
+
+A hierarchical block diagram — a `block_diagram` module whose blocks are module
+references (`ALPHA_INST: Alpha`, or the cross-file form `UART: board.UartLogic`) — is
+exported as **one SVG per module level**. The root module is level 1; every module reached
+by following references is another level. Each reference block in a parent SVG is wrapped
+in a link to the child level's file, so the SVGs can be opened and navigated from a browser.
+
+```
+aelm export-drilldown <INPUT> --out-dir <DIR> [-m <ROOT_MODULE>] [-s <STYLE.astyle>] [--json]
+```
+
+| Argument | Meaning |
+|----------|---------|
+| `INPUT` | Top-level `.aelm` file. Cross-file references resolve against the same `use` / `.aproj` rules as `aelm render` |
+| `--out-dir <DIR>` | Output directory, created if missing. Required |
+| `-m`, `--module <NAME>` | Root module (default: the file's top module, as for `aelm render`) |
+| `-s`, `--style <FILE>` | `.astyle` applied to every level |
+| `--json` | Print the result envelope on stdout instead of text on stderr |
+
+There is **no depth option**: the depth limit is the fixed constant 16 (the root is depth 1).
+`--max-depth` (or an MCP `max_depth` argument) is rejected as an unknown argument.
+
+**Files and links**
+
+- One file per module: `<Module>.svg` in `--out-dir`. Characters other than `A-Z a-z 0-9 _ -`
+  in a module name become `_`; names that collide case-insensitively get `-2`, `-3`, ...
+  (`Foo.svg`, `foo-2.svg`). A module referenced from several blocks is one level and one file;
+  its parent is the first reference in breadth-first, source order.
+- Levels are written in breadth-first order, so the root is first.
+- A block of a resolved reference is wrapped in `<a id="blk-<BLOCK>" href="<Child>.svg">`. The
+  `href` is the bare file name (never an absolute path or a directory), so the output
+  directory can be moved or served as is. Blocks that are not module references, and
+  references that are not followed (see the table below), get **no** link.
+- The output is deterministic: the same input yields the same file names and the same bytes.
+
+**Diagnostics.** A reference that cannot be followed is reported once, the rest of the
+hierarchy is still exported, and the block gets no link. Each diagnostic has the source
+`line:column` of the offending reference and a `hint:`.
+
+| Code | Severity | Raised when |
+|------|----------|-------------|
+| `E_DDN_001` | Warning | a reference names a module that is neither defined nor imported |
+| `E_DDN_002` | Warning | a reference closes a cycle (`A -> B -> A`; a module that references itself is `A -> A`); the message carries the path |
+| `E_DDN_003` | Warning | a reference would be deeper than 16; the message names the limit and the module |
+| `E_DDN_004` | Error | the output directory or a file cannot be written (the message names the path) |
+
+Exit codes: `0` when every level was written, including when only warnings were reported;
+`1` when the root cannot be parsed or selected (no SVG is written) or a level has routing /
+`bind` errors (the SVGs are still written); `3` for an unreadable input (the message names
+the path) or an unwritable output directory; `2` for an unknown option.
+
+**`--json` result** (`{ success, data, diagnostics }` envelope; `diagnostics` are the same
+`code` / `severity` / `message` / `span` entries as every other command):
+
+```json
+{
+  "success": true,
+  "data": {
+    "input": "top.aelm",
+    "out_dir": "out",
+    "root": "Top",
+    "files": ["Top.svg", "Alpha.svg"],
+    "levels": [
+      { "module": "Top",   "file": "Top.svg",   "depth": 1, "parent": null,  "parent_block": null },
+      { "module": "Alpha", "file": "Alpha.svg", "depth": 2, "parent": "Top", "parent_block": "ALPHA_INST" }
+    ]
+  },
+  "diagnostics": []
+}
+```
+
+`levels` is in output order; `parent` / `parent_block` name the referencing module and block
+(`null` for the root). The SVG text is not inlined — each level is the file `file` in `out_dir`.
+When the root cannot be parsed the envelope has `success: false`, empty `levels` and `files`,
+and the process exits `1`.
+
+**MCP `export_drilldown`** takes `path` (the top-level `.aelm` file — a path, not source text,
+because references resolve against sibling files) and optional `module`. It runs the command
+above into a private temporary directory and returns the same envelope with two changes: each
+`levels[]` entry gains `svg` (the exact text of the file the CLI would write) and `data.out_dir`
+is removed. A missing or unreadable `path` is a tool error that names the path; an unparseable
+root is a tool error carrying the envelope's diagnostics.
 
 #### Block-local net taps (t73.5)
 
@@ -1539,113 +1794,6 @@ Boards that must stay physically separate should be linked with a
 `E_BD_300`.
 
 Full spec: `wiki/Specification/BD-BlockDiagram.md` §14.4–§14.6.
-
-**`.aproj` `footprint_libraries {}`** registers extra directories searched
-for `.afp` footprint files (t363.6.1), independent of the schematic-side
-`libraries {}` block (which registers `use "..."` search paths for parts /
-modules):
-
-```
-project {
-    footprint_libraries {
-        extra: { path: "./footprints/extra" }
-    }
-}
-```
-
-Each entry uses the same content-neutral `PackageSource` shape as `libraries
-{}` (`path` / `git` / `package`). Footprint search order, highest precedence
-first, when a PCB command resolves `.afp` sources for a given `.apcb`:
-
-1. `--afp` explicit paths (CLI) / an explicit editor-supplied source
-2. `.aproj footprint_libraries {}` directories, in declaration order
-3. The `.apcb`'s own sibling directory `.afp` files
-4. `stdlib/footprints/` (embedded or filesystem, same resolution as
-   `stdlib/parts`)
-
-A footprint name declared in more than one resolved source is **not** a
-silent last-wins substitution: the highest-precedence source wins, and every
-later duplicate raises a `DRC-PCB-W003` warning naming both sources. `aelm pcb
-check`/`export-svg`/`route` run this resolution automatically whenever
-`--afp` is not supplied, so a project with a `footprint_libraries {}` entry
-(or none at all, falling through to stdlib) never needs to repeat `--afp` on
-every invocation.
-
-#### PCB (`.apcb`/`.afp`/`.astyle`) MCP tools
-
-`pcb_check`/`pcb_export_svg`/`pcb_route` (`t363.8.1`, M1),
-`pcb_extract_cpl` (`t363.8.4`, M4), `pcb_get_layout` (`t363.8.2`, P1-08
-§2.5), and `pcb_apply_move`/`pcb_apply_waypoint` (`t363.8.3`, P1-08 §2.6/§2.7)
-are all implemented. See `aelm-mcp/docs/cli-mcp-parity.md` §1a for the CLI ⇔
-MCP tool mapping table.
-
-`pcb_apply_move`/`pcb_apply_waypoint` are edit tools, not read-only queries —
-they take the source text to edit directly (`aelm_source` /`apcb_source`)
-plus the edit's own parameters, not the `aproj_source`/`scope` shape below;
-see their table rows for the exact argument list.
-
-The other 5 (read-only) tools share the same input shape: `apcb_source`
-(required — the `.apcb` board text every one of these tools operates on)
-plus an optional `aproj_source` for `.aproj pcb_bindings{}` scope
-resolution (`t339.1`/`t339.2`). When `aproj_source` is supplied, its
-`pcb_bindings{}`/`sheets{}` entries must reference the fixed temp-file
-names these tools always write sources under — `"board.apcb"` for
-`apcb_source`, `"schematic.aelm"` for `aelm_source` — since every source is
-written to a private per-call `tempfile::TempDir` before shelling out to
-the CLI (`pcb_sync_status`'s established pattern). `scope` is an explicit
-override of the `pcb_bindings{}` reverse lookup; when `aproj_source`
-declares more than one `pcb_bindings{}` entry for the same board and no
-`scope` is given, resolution fails with `E_PROJ_004` rather than silently
-picking one. Optional `afp` (footprint source texts, repeat for multiple),
-`astyle_source` (zone/DRC/netclass cascade), and `aelm_source` (schematic
-netlist hand-off, enables net-aware DRC/autoroute) mirror the CLI's
-`--afp`/`--astyle`/`--aelm` flags. `aelm_source` is written to disk either
-way, but is only forwarded as an explicit `--aelm` when `aproj_source` is
-absent — passing both would bypass the `.aproj` reverse lookup entirely,
-defeating the purpose of supplying `aproj_source`.
-
-| Tool | CLI equivalent | Summary |
-|---|---|---|
-| `pcb_check` | `pcb check` | Parse `.apcb`/`.afp`/`.astyle` + PCB DRC. Returns `JsonEnvelope<{board_name, footprint_count, trace_count}>` |
-| `pcb_export_svg` | `pcb export-svg` | Full Stage1-3 pipeline → SVG. Partial autoroute failure still returns the image (antenna-only DRC diagnostics are folded into the underlying CLI call's stderr text, not a separate return channel). No `theme` argument — `aelm pcb export-svg` has no `--theme` flag and always renders on a dark background |
-| `pcb_route` | `pcb route` | Autoroute; returns `JsonEnvelope<{traces: [{net, layer, width, points}], unrouted_nets}>` — `unrouted_nets` is an explicit list (never silently empty) |
-| `pcb_extract_cpl` | `pcb export-cpl` (new, `t363.8.4`) | CPL (component placement list) CSV for pick-and-place: `designator,footprint,x,y,side,rotation`, sorted by designator. A placement that fails to resolve (unknown footprint/base) is never a CSV row; it is reported via the underlying CLI's non-zero exit, whose stderr diagnostics text is appended to the returned CSV after a `--- diagnostics ---` marker (the CLI writes the partial CSV before returning that error, so the row omission is never silent) |
-| `pcb_get_layout` | `pcb layout --json` | Full board layout artifact: `footprints[]` (with `pads[]`, each pad's `number`/`x`/`y`/`net`/`layer`), `traces[]` (`net`/`layer`/`polyline`), `vias[]` (`name`/`net`/`x`/`y`/`drill`/`dia`/`layer_range`), `board_bounds` (`min_x`/`min_y`/`max_x`/`max_y`). JSON is the only output mode |
-| `pcb_apply_move` | `pcb apply-move` | Rewrites a footprint's placement in the **`.aelm` `pcb_place:`** hint (`.apcb` has no placement syntax — footprint placement moved to the schematic in `#239`). Same "returns modified source, never mutates input" contract as `apply_move`. Args: `aelm_source` (required), `designator`, `old_x`/`old_y` (mm, current position — needed to shift a relative `pcb_place:` offset), `x`/`y` (mm, new position) |
-| `pcb_apply_waypoint` | `pcb apply-waypoint` | Moves/inserts/deletes a trace's `via (x, y)` waypoint in `.apcb` (`aelm_pcb::apply_pcb_trace_waypoint_{move,insert,delete}_ordinal`). Args: `apcb_source` (required), `net`, `layer`, `op` (`"move"`/`"insert"`/`"delete"`), `index` (0-based waypoint index), `x`/`y` (mm, ignored by `delete`), `trace_ordinal` (0-based, default `0` — disambiguates which `trace <net> <layer>` occurrence to edit when two or more traces share the same net + layer). Errors carry a diagnostic code (`E_PCB_TRACE_NOT_FOUND` / `E_PCB_WAYPOINT_NOT_FOUND`) |
-
-`pcb annotate` (auto-placement) intentionally has **no** planned MCP tool —
-its auto-placement write behavior does not fit the existing `apply_*`
-(explicit single operation) vs `suggest_*` (proposal-only) split; judged out
-of Phase 1 scope during `TASK-P1-08`.
-
-Error diagnostics for `pcb_check`/`pcb_route` reuse the standard
-`Diagnostic` shape (`severity`/`code`/`message`/`span`) folded into the
-JSON envelope's `diagnostics[]`, including the `.aproj`/`.apcb`
-scope-resolution codes `E_PROJ_003` (no `pcb_bindings` entry matches),
-`E_PROJ_004` (ambiguous — multiple entries match the same `.apcb` path),
-`E_PROJ_006` (no `.aproj` and no `from` fallback), and `W_PROJ_005`
-(`pcb_bindings` and `from` disagree; `pcb_bindings` wins).
-
-#### Footprint (`.afp`) enumeration / inspection / render tools — implemented (`t363.6.4`, L4)
-
-Symmetric with the symbol-side `list_symbols` / `get_symbol_info` /
-`render_symbol` tools, but for `.afp` footprint definitions. All three take
-`.afp` **source text** (repeat `afp` for multiple sources) rather than file
-paths — the tool writes each source to a private per-call
-`tempfile::TempDir` before shelling out to the CLI, mirroring
-`pcb_sync_status`'s "source text in, structured JSON out" contract.
-
-| Tool | CLI equivalent | Summary |
-|---|---|---|
-| `list_footprints` | `aelm pcb footprints list --json` | Enumerate every footprint resolved via the L1a search order (`--afp` > `.aproj footprint_libraries {}` > sibling `.afp` > stdlib). Returns `{name, source_path, pad_count}[]`, in search order (first-declared wins on a name collision, not alphabetical) |
-| `get_footprint_info` | `aelm pcb footprints info <name> --json` | One footprint's `{name, pads: [{number, position, size, pad_type}], courtyard, bbox}` — `courtyard`/`bbox` are bounding boxes (`min_x`/`min_y`/`max_x`/`max_y`/`width`/`height`); `courtyard` is omitted when the footprint declares none |
-| `render_footprint` | `aelm pcb footprints render <name>` | Standalone SVG (pads + silk + courtyard) via `aelm_render::render_footprint_standalone` — no board, placement, or netlist context required. Returns SVG text plus an inline image, mirroring `render_symbol`'s response shape |
-
-An unresolved footprint `name` is a tool-error result (`isError: true`) with
-a human-readable message, not a silent empty response — matching
-`get_symbol_info`'s "no silent None" contract for an unknown symbol
-template name.
 
 ---
 
