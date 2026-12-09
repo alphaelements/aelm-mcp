@@ -40,7 +40,7 @@ Before writing any timing DSL syntax, load the DSL ground truth — this skill
 does not restate full DSL syntax:
 
 ```
-get_dsl_reference(topic: "dsl")
+get_dsl_reference(topic: "dsl/timing")
 ```
 
 The `aelm` MCP server must be connected (verify with any tool call, e.g.
@@ -166,7 +166,7 @@ Frames: `{ type: start/stop/address/data }`. Address frames need `addr:` +
 
 | Task | MCP tool | Equivalent CLI |
 |---|---|---|
-| Load timing DSL syntax before authoring | `get_dsl_reference(topic: "dsl")` | `aelm docs dsl` |
+| Load timing DSL syntax before authoring | `get_dsl_reference(topic: "dsl/timing")` | `aelm docs dsl` |
 | Validate timing diagnostics (`E_TIMING_*`) | `validate(source)` | `aelm check` |
 | Render the timing chart for visual inspection | `render_svg(source)` / `render_png(source)` | `aelm export-png` |
 | Compare two versions of a timing chart | `diff_circuits(before, after)` | `aelm diff` |

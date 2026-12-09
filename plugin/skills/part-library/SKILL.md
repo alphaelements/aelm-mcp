@@ -21,13 +21,17 @@ Create, validate, and manage custom `.alib` part libraries for aelm.
 Always check stdlib first:
 
 ```
+get_dsl_reference(topic: "dsl/part")
+fetch_libraries()                        // discover installed libraries
+search_libraries(query: "passive")       // search libraries by keyword
+get_library_info(library: "stdlib")      // browse library contents
 search_parts(query: "flash memory SPI")
-search_parts(query: "USB connector")
-list_parts()  // browse all available parts
+list_parts()                             // browse all available parts
 ```
 
 If a similar part exists, consider using it with pin aliasing rather than
-creating a new one.
+creating a new one. For module reuse: `search_modules(query)`,
+`get_module(id)`, `instantiate_module(id)`, `fork_module(id)`.
 
 ### Symbols Are Shared, Not Per-Part
 
@@ -55,7 +59,7 @@ project's `.alib` already share.
 ### File Template
 
 ```aelm
-# aelm-version: 0.6.0
+# aelm-version: 0.7.4
 library {
     name: "project-parts"
     version: "0.1.0"

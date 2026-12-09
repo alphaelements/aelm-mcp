@@ -33,7 +33,7 @@ Before writing any `.aproj` syntax, load the DSL ground truth — this skill
 does not restate DSL syntax:
 
 ```
-get_dsl_reference(topic: "dsl")
+get_dsl_reference(topic: "dsl/file-structure")
 ```
 
 The `aelm` MCP server must be connected (verify with any tool call, e.g.

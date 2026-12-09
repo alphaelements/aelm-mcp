@@ -35,7 +35,7 @@ Before writing any annotation DSL syntax, load the DSL ground truth — this
 skill does not restate DSL syntax:
 
 ```
-get_dsl_reference(topic: "dsl")
+get_dsl_reference(topic: "dsl/module")
 ```
 
 The `aelm` MCP server must be connected (verify with any tool call, e.g.
@@ -131,7 +131,7 @@ An embedded raster/vector **image** is not one of the 13 geometric
 primitives above — if the user specifically means "paste in an existing
 image/SVG asset" (not draw a new shape), check whether the project already
 has an image-embed mechanism before improvising a `figure_rect` placeholder;
-consult `get_dsl_reference(topic: "dsl")` for the current supported form
+consult `get_dsl_reference(topic: "dsl/module")` for the current supported form
 rather than assuming.
 
 ### 6. Confirm ambiguous requests before writing DSL
@@ -149,7 +149,7 @@ migrating between them later means re-authoring the block by hand.
 
 | Task | MCP tool | Equivalent CLI |
 |---|---|---|
-| Load notes/calc/math/plot/figure DSL syntax before authoring | `get_dsl_reference(topic: "dsl")` | `aelm docs dsl` |
+| Load notes/calc/math/plot/figure DSL syntax before authoring | `get_dsl_reference(topic: "dsl/module")` | `aelm docs dsl` |
 | Evaluate a `calcs {}` block's live formula results | `evaluate_calc(source)` | `aelm pipeline --stdin --stages parse,render --json` |
 | Validate diagnostics (`E_PLOT_*`, `E_FIG_*`) | `validate(source)` | `aelm check` |
 | Render the annotated schematic for visual inspection | `render_svg(source)` / `render_png(source)` | `aelm export-png` |
@@ -181,7 +181,7 @@ data (not just a syntax check) — use it whenever you need to confirm a
   `E_PLOT_RANGE`; CSV-only plots may omit it (auto-fits to data extents).
 - **Assuming an image can be pasted directly as a `figures {}` primitive**
   without checking current DSL support — verify via
-  `get_dsl_reference(topic: "dsl")` rather than assuming (rule 5).
+  `get_dsl_reference(topic: "dsl/module")` rather than assuming (rule 5).
 - **Guessing between notes/math/calcs on an ambiguous request** — confirm
   with the user first (rule 6); the five primitives are not freely
   interchangeable after the fact.
