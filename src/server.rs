@@ -143,7 +143,10 @@ pub struct ExampleGetArgs {
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct DocArgs {
-    /// Topic key: `dsl`, `cli`, `style`, `patterns`, `drc`, `mistakes`.
+    /// Topic key. Whole documents: `dsl`, `cli`, `style`, `patterns`, `drc`,
+    /// `mistakes`. DSL sub-sections: `dsl/<section>` (e.g. `dsl/timing`,
+    /// `dsl/module`, `dsl/block-diagram`). Multiple sections: `dsl/a+b`
+    /// (e.g. `dsl/module+connections`). List sections: `dsl/sections`.
     #[serde(default)]
     pub topic: Option<String>,
 }
@@ -866,7 +869,7 @@ impl AelmMcpServer {
     }
 
     #[tool(
-        description = "Get embedded Aelm reference documentation by topic (dsl, cli, style, patterns, drc, mistakes)."
+        description = "Get embedded Aelm reference documentation. Topics: dsl, cli, style, patterns, drc, mistakes. DSL sub-sections: dsl/timing, dsl/module, dsl/block-diagram, etc. (dsl/sections lists all). Multi-section: dsl/module+connections."
     )]
     async fn get_dsl_reference(&self, Parameters(a): Parameters<DocArgs>) -> CallToolResult {
         tools::docs::get_reference(a.topic.as_deref())
