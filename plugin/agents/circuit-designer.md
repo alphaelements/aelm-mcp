@@ -25,6 +25,8 @@ MCP tool mappings, and common-mistake avoidance for each domain:
 | Skill | Use when... |
 |---|---|
 | `circuit-design` | Full circuit design workflow: requirements → parts → schematic → validate |
+| `connections` | Wiring: connections{}, nets, net taps, bind auto-wiring, via, edge_style |
+| `module-definition` | Module structure: ports, instances, pin aliasing, hierarchy, params, use |
 | `part-library` | Creating custom parts/symbols, managing `.alib` libraries |
 | `circuit-layout` | Moving, rotating, mirroring, rewiring placed instances |
 | `block-diagram` | System-level block diagrams, flow charts, port bundles, drill-down |

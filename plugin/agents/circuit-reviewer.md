@@ -22,6 +22,8 @@ Load the relevant skill for domain-specific review criteria:
 | Skill | Use when reviewing... |
 |---|---|
 | `circuit-review` | Full circuit review workflow and checklist |
+| `connections` | Wiring correctness: nets, bind, via, edge_style, qualified nets |
+| `module-definition` | Module structure: ports, hierarchy, params, overrides |
 | `drc-fix` | Understanding DRC error codes and severity |
 | `block-diagram` | Block diagram structure, connectors, drill-down |
 | `timing-chart` | Timing diagram correctness, protocol waveform validation |
