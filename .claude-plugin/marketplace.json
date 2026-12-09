@@ -11,7 +11,7 @@
       "name": "aelm-mcp",
       "source": "./plugin",
       "description": "MCP server + skills for designing, rendering, and debugging Aelm circuit diagrams",
-      "version": "0.7.3",
+      "version": "0.7.4",
       "category": "development",
       "keywords": ["mcp", "eda", "circuit", "cad", "ai", "aelm"]
     }
