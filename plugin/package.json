@@ -30,6 +30,7 @@
     "AGENTS.md",
     "README.md",
     ".claude-plugin/",
-    "skills/"
+    "skills/",
+    "agents/"
   ]
 }
