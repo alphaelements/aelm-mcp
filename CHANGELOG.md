@@ -3,6 +3,37 @@
 Format: [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.3] - 2026-12-09
+
+### Added
+
+- **`get_dsl_reference` section routing (t430.1).** `topic: "dsl/timing"`
+  returns only the timing section (~190 lines) instead of the full 2375-line
+  DSL reference. 15 section keys, multi-section `dsl/a+b`, listing
+  `dsl/sections`. Backward compatible: `dsl` still returns the full doc.
+- **3 new skills (t430.2):** `timing-chart` (timing diagrams, protocol
+  waveforms SPI/I2C/UART, power-up sequences), `connections` (nets, net taps,
+  bind auto-wiring, via, edge_style, qualified nets), `module-definition`
+  (module structure, ports, instances, pin aliasing, hierarchy, params).
+- **2 rebuilt agents (t430.6):** `circuit-designer` and `circuit-reviewer`
+  rebuilt from latest aelm — timing charts, block diagrams, annotations,
+  style control, project config, qualified nets, and all new MCP tools.
+  Distributed via new `plugin/agents/` directory.
+- `plugin/agents/` added to `package.json` `files[]` for distribution.
+
+### Changed
+
+- **All 9 existing skills updated (t430.3, t430.4):** `get_dsl_reference`
+  calls switched from full `dsl` topic to targeted section routing
+  (`dsl/placement`, `dsl/block-diagram`, `dsl/timing`, `dsl/module`,
+  `dsl/file-structure`). New MCP tools added: `apply_create_group`,
+  `apply_ungroup`, `apply_promote_group`, `suggest_field_placement`,
+  `preview_style`, `render_batch`, `set_field_display`, `evaluate_calc`,
+  `fetch_libraries`, `search_libraries`, `get_library_info`,
+  `search_modules`, `get_module`, `instantiate_module`, `fork_module`,
+  `extract_subcircuit`, `compile_svg_to_symbol`.
+- Stale `# aelm-version: 0.6.0` updated to `0.7.4` in skill examples.
+
 ## [0.7.2] - 2026-08-26
 
 ### Added

@@ -25,7 +25,7 @@ Before making placement decisions, load the DSL ground truth — this skill
 does not restate DSL syntax:
 
 ```
-get_dsl_reference(topic: "dsl")
+get_dsl_reference(topic: "dsl/placement")
 get_dsl_reference(topic: "patterns")
 ```
 
@@ -142,8 +142,14 @@ layout with many taps on the same net.
 | Add a wire between two pins | `apply_add_connection(source, from_pin, to_pin)` | `aelm apply-add-connection` |
 | Delete a wire | `apply_delete_connection(source, from_pin, to_pin)` | `aelm apply-delete-connection` |
 | Find instances missing a `place:` hint | `suggest_placement(source)` | — |
+| Group instances | `apply_create_group(source, name, members)` | `aelm apply-create-group` |
+| Ungroup | `apply_ungroup(source, name)` | `aelm apply-ungroup` |
+| Promote group to block | `apply_promote_group(source, name)` | `aelm apply-promote-group` |
+| Auto-position field labels | `suggest_field_placement(source, instance)` | — |
+| Preview with style applied | `preview_style(source, style)` | `aelm preview-style` |
 | Re-check after edits | `validate(source)`, `analyze_geometry(source, findings_only: true)` | `aelm check`, `aelm analyze geometry` |
 | Visual confirmation | `render_svg(source)` / `render_png(source)` | `aelm export-png` |
+| Batch render (multi-sheet) | `render_batch(sources)` | — |
 
 **No MCP tool exists for these — CLI only.** Use the `Bash`/CLI form
 directly; do not attempt to call these as MCP tools, they are not

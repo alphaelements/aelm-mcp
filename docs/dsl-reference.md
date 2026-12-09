@@ -1839,6 +1839,194 @@ Build/tear down groups with `apply_create_group` / `apply_ungroup` (see the tool
 
 ---
 
+## §5.8 Timing Charts (`timing {}` block)
+
+Digital timing diagrams live in a module-level `timing {}` block. Each chart is
+`<id>: timing_chart { ... }` (chart ids are unique per module, `E_TIMING_ID`) with the
+properties `place:`, `size:` (default `(80, 30)`), `period:` (display label only, never
+scales the drawing), `lock:`, and the sub-blocks `signals {}`, `edges {}`,
+`cursors {}`, `markers {}`, `ranges {}`, `comments {}`, `protocol <name> {}`,
+`config {}`.
+Charts are pure decoration (no DRC / routing).
+
+```aelm
+module BusCycle {
+    timing {
+        T1: timing_chart {
+            place: (0, 0)
+            size: (96, 48)
+            period: "10 ns"
+            signals {
+                ["Clock"] {
+                    CLK: wave "pPnN" label: "CLK"
+                }
+                ["Bus"] {
+                    ADDR: wave "x=.=.x" data: ["0x00", "0x01"] label: "ADDR[7:0]"
+                    CS_N: wave "1.0..1" active: low phase: 0.5 rise: 0.1 fall: 0.2
+                }
+            }
+            edges {
+                CS_N -> ADDR    at: 2   label: "t_setup"
+                ADDR ~> ADDR    from: 1  to: 3  label: "t_hold"
+                CLK <-> CS_N    at: 1   style: dimension  offset: 1
+            }
+            config { hscale: 2  head_text: "Bus Cycle"  frame: true  separator: true }
+        }
+    }
+}
+```
+
+**Wave characters** (one per time slot, `E_TIMING_WAVE` otherwise): `0 1 p n P N z x . | = 2-9 u d`
+(`p`/`n` clock pulses, `P`/`N` clock pulses with edge arrow, `z` high-Z, `x` don't-care,
+`.` repeats the previous slot, `|` time gap, `=` and `2-9` bus slots consuming one `data:`
+entry each, `u`/`d` analog ramps).
+
+**Signals**: `ID: wave "..." [attrs]`, `ID: bits [..] [attrs]`, or
+`ID: data_points: [..] [attrs]` (analog); `["Group title"] { ... }` wraps signals in a
+titled group. Signal ids are unique per chart (`E_TIMING_ID`).
+
+**Signal attributes**:
+
+| Attribute | Meaning | Validation |
+|---|---|---|
+| `label: "..."` | Display name (default: the id) | none |
+| `data: ["..", ..]` | Bus-slot labels, one per `=` slot | `E_TIMING_DATA` on count mismatch |
+| `phase: f` | Sub-slot offset of the waveform, as a fraction of one slot | `E_TIMING_PHASE` outside 0.0..=1.0 |
+| `active: low` | Draws an overbar on the signal name | `E_TIMING_ACTIVE` for any other keyword (only `low` is allowed) |
+| `rise: f` / `fall: f` | Per-signal transition width, fraction of a slot (default 0.15) | `E_TIMING_RISE` outside 0.01..=0.49 |
+| `bits [0xA5, ...]` | Expanded into a `0`/`1` wave at IR build time (instead of `wave`); multiple values are concatenated | `E_TIMING_BITS` on empty list, both `wave` and `bits`, or value wider than `width:` |
+| `order: msb_first \| lsb_first` | Bit order of `bits` (default `msb_first`) | `E_TIMING_ORDER` for any other keyword |
+| `width: N` | Explicit bit width of `bits` (1..=64). Default: smallest container 8/16/32/64 holding the largest value | `E_TIMING_BITS` on `wave` signals or out-of-range |
+| `data_points: [f, ...]` | Analog waveform: list of amplitude samples mapped to the signal row height (0.0 = bottom, 1.0 = top; values outside this range are clamped by the renderer). Mutually exclusive with `wave` and `bits` | `E_TIMING_DATA_POINTS` on empty list, non-finite value, or combined with `wave`/`bits` |
+| `interpolation: linear \| spline` | Curve fitting for `data_points` waveforms (default `linear`) | `E_TIMING_INTERPOLATION` for any other keyword or on a non-`data_points` signal |
+
+Example expansions: `bits [0xA5]` -> `10100101`; `bits [0xA5] width: 16` ->
+`0000000010100101`. If expanded signals have different lengths, `W_TIMING_LENGTH`
+is reported (warning).
+
+Analog waveform example: `INPUT: data_points: [0.0, 0.3, 0.7, 1.0, 0.8, 0.5, 0.2, 0.0] label: "Analog" interpolation: spline`
+draws a smooth curve through the sample points. Each sample maps to one time slot.
+
+**Edges** (`from -> to`, `~>` wavy arrow, `<->` double-headed arrow; the arrow token is
+the default `style:`). Slot indices are 0-based:
+
+| Key | Meaning |
+|---|---|
+| `at: N` | Slot for both signals (`E_TIMING_SLOT` when at/beyond the shorter wave) |
+| `from: N` / `to: N` | Separate slots for the source / target signal |
+| `label: "..."` | Annotation text |
+| `style:` | `arrow`, `wave`, `bidirect`, `dimension`, `rise_time`, `fall_time` (overrides the arrow token) |
+| `anchor:` | `edge` (default, snap to the 50% point of the transition) or `slot` (slot boundary) |
+| `offset: N` | Stacks dimension lines on extra tiers |
+| `font_size: f` | Label font size in mm (overrides the style-dependent default) |
+
+Edge diagnostics: `E_TIMING_EDGE` for an endpoint missing from `signals`, an unknown
+`style:` / `anchor:` keyword, or a `rise_time` / `fall_time` marker whose `from` signal has no
+transition (or one running the other way) at the edge's slot; `E_TIMING_ANCHOR` for an
+explicit `anchor: edge` at a slot without a transition.
+
+**Ranges** (`ranges { ... }`): bracket, brace, or line annotations spanning a time range.
+Each entry is a set of key-value hints on a single line. Slot indices are 0-based.
+When `signal:` targets a specific row, spacing between signals is automatically expanded.
+
+| Key | Meaning |
+|---|---|
+| `from: N` | Start slot (required) |
+| `to: N` | End slot (required, `E_TIMING_RANGE` when `from > to`) |
+| `label: "..."` | Annotation text |
+| `position:` | `above`, `below` (default), `left`, `right`. Left/right draw vertical brackets; `from`/`to` are signal indices (0-based row order) |
+| `style:` | `bracket` (default), `brace` (smooth Bézier `{}`), `line` (no ticks) |
+| `offset: N` | Stacks multiple ranges at increasing distance (0-based tier) |
+| `signal: "ID"` | Attach to a specific signal row instead of the chart edges |
+
+**Cursors** (`cursors { ... }`): vertical cursor lines drawn at specific time slots.
+Each entry is `ID: SLOT [attrs]` where `SLOT` is a number (fractional allowed for
+mid-slot placement).
+
+| Key | Meaning |
+|---|---|
+| `label: "..."` | Text drawn at the top of the cursor line |
+| `height: full` | Spans the entire signal area (default) |
+| `height: signals from: ID to: ID` | Spans from one signal row to another (inclusive) |
+| `height: absolute y0: f y1: f` | Absolute Y coordinates in grid cells relative to the chart origin |
+
+Cursor diagnostics: `E_TIMING_CURSOR` for a duplicate cursor id, an unknown signal in
+`height: signals`, or an invalid `height:` keyword.
+
+**Markers** (`markers { ... }`): text annotations placed on a waveform at a specific slot.
+Each entry is `SIGNAL SLOT "text" [attrs]` where `SLOT` is a number (fractional allowed).
+
+| Key | Meaning |
+|---|---|
+| `anchor:` | `above` (default), `below`, `left`, `right` — where the label sits relative to the wave |
+| `offset: f` | Offset in mm away from the default anchor position |
+
+Marker diagnostics: `E_TIMING_MARKER` for an unknown signal, an unknown `anchor:` keyword,
+or a slot beyond the signal's wave length.
+
+**Comments** (`comments { ... }`): text annotations with optional leader-line arrows placed
+at chart coordinates. Each entry starts with `text: "..."`.
+
+| Key | Meaning |
+|---|---|
+| `at: (x, y)` | Position in grid cells relative to the chart origin |
+| `at: SIGNAL SLOT` | Position at a signal row and slot |
+| `arrow: SIGNAL SLOT` | Draw a leader line from the comment to the signal at the given slot |
+| `style: elbow` | Right-angle routing for the leader line (default: `straight`) |
+
+Comment diagnostics: `E_TIMING_COMMENT` for an unknown signal in `at:` or `arrow:`,
+or a slot beyond the signal's wave length.
+
+**Config keys** (`config { key: value ... }`; unknown key, wrong type or non-positive
+`hscale` report `E_TIMING_CONFIG`): `hscale` (number > 0, default 1), `head_text`,
+`foot_text` (strings), `grid`, `frame`, `separator`, `slot_labels` (bool, default false),
+`skin` (string, reserved, no visual effect yet).
+
+**Protocol blocks** expand into ordinary signals and edges (`protocol spi|i2c|uart`); the
+generated signals precede hand-written `signals {}` and may not collide with their ids
+(`E_TIMING_ID`). A block with any error contributes nothing.
+
+```aelm
+protocol spi  { mode: 0  bits: 8  cs_active: low  clk_idle: 2
+                frames { { mosi: [0xA0]  miso: [0xFF]  label: "CMD" } } }
+protocol i2c  { speed: standard  address_bits: 7
+                frames { { type: start } { type: address  addr: 0x50  rw: write }
+                         { type: data  bytes: [0x41] } { type: stop } } }
+protocol uart { baud: 9600  data_bits: 8  parity: even  stop_bits: 1
+                frames { { tx: [0x48, 0x65] } } }
+```
+
+| Protocol | Generated signals | Attributes (default) |
+|---|---|---|
+| `spi` | `CS`, `SCK`, `MOSI`, `MISO` | `mode` 0-3 (0), `bits` 1-32 (8), `cs_active` low\|high (low), `clk_idle` 1-64 (1); frame keys `mosi`, `miso`, `label` |
+| `i2c` | `SCL`, `SDA` | `speed` standard\|fast\|fast_plus (standard), `address_bits` 7\|10 (7); frame `type`: `start`, `stop`, `address` (`addr`, `rw: write\|read`, `ack: ack\|nack`), `data` (`bytes`, `ack`) |
+| `uart` | `TX` | `baud` (9600), `data_bits` 5-9 (8), `parity` none\|even\|odd (none), `stop_bits` 1\|2 (1); frame key `tx` |
+
+Protocol diagnostics: `E_TIMING_PROTO` (unknown protocol), `E_TIMING_PROTO_MODE`
+(invalid SPI mode), `E_TIMING_PROTO_ADDR` (I2C address does not fit the address width),
+`E_TIMING_PROTO_FRAME` (missing/empty `frames {}`, unknown or missing frame key, wrong type,
+out-of-range value, unencodable frame list), `E_TIMING_PROTO_CONFIG` (unknown, repeated or
+out-of-range attribute, invalid keyword value, or more than one `frames {}`).
+
+**Other diagnostics**: `E_TIMING_PLACE` (unknown instance/pin in a pin-relative `place:`,
+or a pin-relative anchor on a unit-expanded instance), `E_TIMING_SIZE` (non-positive
+`size:`), `E_TIMING_RANGE` (`from > to` in a range entry), `E_TIMING_CURSOR` (duplicate
+cursor id, unknown signal in `height: signals`, or invalid height keyword),
+`E_TIMING_MARKER` (unknown signal, unknown anchor keyword, or slot beyond wave length),
+`E_TIMING_COMMENT` (unknown signal in `at:` or `arrow:`, or slot beyond wave length),
+`E_TIMING_DATA_POINTS` (empty list, non-finite value, or combined with `wave`/`bits`),
+`E_TIMING_INTERPOLATION` (unknown keyword or on a non-`data_points` signal),
+`E_TIMING_SYNTAX` (malformed content such as an unparsable number),
+`W_TIMING_EMPTY` (chart with neither signals nor a `protocol` block; protocol-only charts
+are not reported).
+
+Render with `aelm render` / `aelm export-svg` (the timing chart is drawn alongside the
+schematic and in `aelm doc` documents). Full user reference: wiki page `DSL-Timing`.
+The visual quality reference is a real datasheet timing diagram (TI ADS5242, page 8),
+not a generated image.
+
+---
+
 ## §6 Standard Library Catalog
 
 ### Pin Naming Conventions

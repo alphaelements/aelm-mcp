@@ -39,7 +39,7 @@ Before writing any block-diagram DSL syntax, load the DSL ground truth — this
 skill does not restate DSL syntax:
 
 ```
-get_dsl_reference(topic: "dsl")
+get_dsl_reference(topic: "dsl/block-diagram")
 ```
 
 The `aelm` MCP server must be connected (verify with any tool call, e.g.
@@ -150,7 +150,7 @@ placement hints.
 
 | Task | MCP tool | Equivalent CLI |
 |---|---|---|
-| Load block/flow/bundle DSL syntax before authoring | `get_dsl_reference(topic: "dsl")` | `aelm docs dsl` |
+| Load block/flow/bundle DSL syntax before authoring | `get_dsl_reference(topic: "dsl/block-diagram")` | `aelm docs dsl` |
 | Validate diagnostics (`E_BD_*`, `E_CN_*`, `E_BUNDLE_*`) | `validate(source)` | `aelm check` |
 | Render the diagram for visual inspection | `render_svg(source)` / `render_png(source)` | `aelm export-png` |
 | Inspect placed geometry / pin world positions for blocks | `get_layout(source)` (or `aelm layout --json`) | `aelm layout --json` |

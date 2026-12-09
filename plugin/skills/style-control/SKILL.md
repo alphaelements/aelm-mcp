@@ -159,6 +159,8 @@ one level, `#Id` > `TypeName` > `*`.
 | Compare light vs dark theme rendering | `preview_style(source, theme)` | `aelm pipeline --stdin --stages render --theme <light\|dark>` |
 | Re-check after a style/fields edit | `validate(source)`, `analyze_geometry(source, findings_only: true)` | `aelm check`, `aelm analyze geometry` |
 | Confirm BOM still reflects field changes | `extract_bom(source)` | `aelm analyze bom` |
+| Set field display (MPN, value, etc.) | `set_field_display(source, instance, field, display)` | — |
+| Auto-suggest field label positions | `suggest_field_placement(source, instance)` | — |
 
 `preview_style` renders the given theme as the baseline and the *opposite*
 theme as the comparison variant (light baseline -> dark variant, and vice

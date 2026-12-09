@@ -75,7 +75,7 @@ If no stdlib part fits, see the `/part-library` skill for creating custom
 Use `scaffold_circuit` or write the `.aelm` manually:
 
 ```aelm
-# aelm-version: 0.6.0
+# aelm-version: 0.7.4
 use "ic.alib"
 use "passive.alib"
 use "power.alib"
@@ -208,14 +208,19 @@ note it for later reporting — these drive aelm feature improvements.
 
 | Workflow Step | MCP Tools |
 |---|---|
+| Library discovery | `fetch_libraries`, `search_libraries`, `get_library_info` |
 | Part selection | `search_parts`, `get_part_info`, `list_parts` |
+| Module reuse | `search_modules`, `get_module`, `instantiate_module`, `fork_module` |
 | Scaffold | `scaffold_circuit` |
-| Placement | `suggest_placement` |
+| Placement | `suggest_placement`, `suggest_field_placement` |
 | Wiring | `apply_add_connection`, `apply_delete_connection` |
+| Groups | `apply_create_group`, `apply_ungroup`, `apply_promote_group` |
 | Validation | `validate` |
 | Geometry | `analyze_geometry` |
-| Render | `render_svg`, `render_png` |
+| Render | `render_svg`, `render_png`, `render_batch`, `preview_style` |
 | Custom parts | `validate_library`, `compile_svg_to_symbol` |
-| Review | `analyze_connectivity`, `extract_bom`, `diff_circuits` |
+| Calcs | `evaluate_calc` |
+| Review | `analyze_connectivity`, `extract_bom`, `extract_subcircuit`, `diff_circuits` |
+| Fields | `set_field_display`, `suggest_field_placement` |
 | Patterns | `suggest_circuit_pattern`, `find_similar_circuits` |
-| Docs | `get_dsl_reference`, `get_example`, `list_examples` |
+| Docs | `get_dsl_reference(topic: "dsl/module+placement")`, `get_example`, `list_examples` |

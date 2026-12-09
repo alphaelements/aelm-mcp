@@ -25,7 +25,7 @@ output** — it does not cover DSL syntax (`fields {}`, `metadata {}`,
 ## Prerequisites
 
 ```
-get_dsl_reference(topic: "dsl")
+get_dsl_reference(topic: "dsl/module")
 ```
 
 This skill does not restate `fields {}`/`metadata {}`/`notes {}` syntax —
