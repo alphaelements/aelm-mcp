@@ -206,12 +206,18 @@ Frames: `{ type: start/stop/address/data }`. Address frames need `addr:` +
   neither `signals {}` nor `protocol` raises `W_TIMING_EMPTY`.
 - **Malformed numeric literal in timing block** — typos in slot numbers or
   config values raise `E_TIMING_SYNTAX`.
+- **Missing `# aelm-version:` header** — every `.aelm` file needs
+  `# aelm-version: 0.7.4` as the first line (`E_VERSION_001`).
+- **Line-breaking a `data_points:` signal** — all attributes for a
+  `data_points:` signal (`label:`, `interpolation:`) must be on the same
+  line. Multi-line continuation is not supported for signal declarations.
 
 ## Examples
 
 ### SPI protocol timing (auto-generated)
 
 ```aelm
+# aelm-version: 0.7.4
 module SPI_Flash {
     timing {
         T_SPI: timing_chart {
@@ -248,6 +254,7 @@ module SPI_Flash {
 ### Digital timing with setup/hold constraints
 
 ```aelm
+# aelm-version: 0.7.4
 module Setup_Hold_Example {
     timing {
         T_SETUP: timing_chart {
@@ -279,69 +286,69 @@ module Setup_Hold_Example {
 ### Mixed analog + digital (power-up sequence)
 
 ```aelm
+# aelm-version: 0.7.4
 module PowerUp_Example {
     timing {
         T_POWERUP: timing_chart {
-        place: (0, 0)
-        size: (120, 50)
+            place: (0, 0)
+            size: (120, 50)
 
-        signals {
-            VIN:   data_points: [0.0, 0.0, 0.3, 0.7, 1.0, 1.0, 1.0, 1.0]
-                   label: "VIN" interpolation: spline
-            PG:    wave "00..0.11" label: "POWER GOOD"
-            EN:    wave "00001111" label: "ENABLE"
-            VOUT:  data_points: [0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.7, 1.0]
-                   label: "VOUT" interpolation: spline
+            signals {
+                VIN:  data_points: [0.0, 0.0, 0.3, 0.7, 1.0, 1.0, 1.0, 1.0] label: "VIN" interpolation: spline
+                PG:   wave "00..0.11" label: "POWER GOOD"
+                EN:   wave "00001111" label: "ENABLE"
+                VOUT: data_points: [0.0, 0.0, 0.0, 0.0, 0.0, 0.3, 0.7, 1.0] label: "VOUT" interpolation: spline
+            }
+
+            edges {
+                PG -> EN     at: 4  label: "t_delay"  style: dimension
+                EN -> VOUT   from: 4  to: 7  label: "t_ss"  style: dimension
+            }
+
+            ranges {
+                from: 0 to: 4 label: "Input Ramp" position: above signal: "VIN" style: brace
+                from: 4 to: 7 label: "Soft-Start" position: below signal: "VOUT" style: bracket
+            }
+
+            comments {
+                text: "VIN threshold reached" at: (15, -1) arrow: VIN 3
+            }
+
+            config { frame: true  head_text: "Power-Up Sequence" }
         }
-
-        edges {
-            PG -> EN     at: 4  label: "t_delay"  style: dimension
-            EN -> VOUT   from: 4  to: 7  label: "t_ss"  style: dimension
-        }
-
-        ranges {
-            from: 0 to: 4 label: "Input Ramp" position: above signal: "VIN" style: brace
-            from: 4 to: 7 label: "Soft-Start" position: below signal: "VOUT" style: bracket
-        }
-
-        comments {
-            text: "VIN threshold reached" at: (15, -1) arrow: VIN 3
-        }
-
-        config { frame: true  head_text: "Power-Up Sequence" }
     }
-}
 }
 ```
 
 ### I2C protocol with markers
 
 ```aelm
+# aelm-version: 0.7.4
 module I2C_Example {
     timing {
         T_I2C: timing_chart {
-        place: (0, 0)
-        size: (120, 30)
+            place: (0, 0)
+            size: (120, 30)
 
-        protocol i2c {
-            speed: standard
-            address_bits: 7
-            frames {
-                { type: start }
-                { type: address  addr: 0x50  rw: write }
-                { type: data     bytes: [0x00, 0x41] }
-                { type: stop }
+            protocol i2c {
+                speed: standard
+                address_bits: 7
+                frames {
+                    { type: start }
+                    { type: address  addr: 0x50  rw: write }
+                    { type: data     bytes: [0x00, 0x41] }
+                    { type: stop }
+                }
             }
-        }
 
-        markers {
-            SDA 0 "S" anchor: above
-            SDA 9 "A" anchor: below
-        }
+            markers {
+                SDA 0 "S" anchor: above
+                SDA 9 "A" anchor: below
+            }
 
-        config { frame: true  head_text: "I2C EEPROM Write" }
+            config { frame: true  head_text: "I2C EEPROM Write" }
+        }
     }
-}
 }
 ```
 
