@@ -123,32 +123,415 @@ async fn test_format_valid_source() {
 
 #[tokio::test]
 async fn test_render_svg_valid() {
-    let r = tools::render::render_svg(&cli(), &rc_source(), None).await;
+    let r = tools::render::render_svg(&cli(), &rc_source(), None, None).await;
     assert!(is_success(&r), "render_svg should succeed");
     assert!(r.content.len() >= 2, "should have text + image content");
 }
 
+/// NSH-005-005: the four schematic-symbol block shapes render through the MCP
+/// tool to exactly the SVG the CLI's `pipeline` command produces.
+#[tokio::test]
+async fn test_render_svg_new_block_shapes_matches_cli_pipeline_svg() {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    let source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/new_block_shapes.aelm"
+    ))
+    .expect("fixture new_block_shapes.aelm");
+
+    let r = tools::render::render_svg(&cli(), &source, None, None).await;
+    assert!(
+        is_success(&r),
+        "render_svg should succeed: {}",
+        result_text(&r)
+    );
+    let mcp_svg = r.content[0]
+        .raw
+        .as_text()
+        .map(|t| t.text.clone())
+        .expect("first content is the SVG text");
+
+    let mut child = Command::new(aelm_bin())
+        .args([
+            "pipeline",
+            "--stdin",
+            "--stages",
+            "render",
+            "--render-format",
+            "svg",
+            "--theme",
+            "light",
+            "--json",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn aelm pipeline");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(source.as_bytes())
+        .expect("write source");
+    let out = child.wait_with_output().expect("aelm pipeline output");
+    let envelope: serde_json::Value = serde_json::from_slice(&out.stdout).expect("pipeline JSON");
+    let cli_svg = envelope["data"]["render"]["image_base64"]
+        .as_str()
+        .expect("render.image_base64");
+
+    assert_eq!(mcp_svg, cli_svg, "MCP and CLI must return the same SVG");
+    for pin in ["in_pos", "in_neg", "in_left", "in_top", "in_bottom"] {
+        assert!(mcp_svg.contains(pin), "SVG must label the `{pin}` pin");
+    }
+}
+
+fn mlt_fixture(name: &str) -> String {
+    std::fs::read_to_string(format!(
+        "{}/tests/fixtures/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap_or_else(|e| panic!("fixture {name}: {e}"))
+}
+
+/// Run `aelm <args>` with `source` on stdin and return its stdout.
+fn cli_stdout(args: &[&str], source: &str) -> Vec<u8> {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new(aelm_bin())
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn aelm");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(source.as_bytes())
+        .expect("write source");
+    child.wait_with_output().expect("aelm output").stdout
+}
+
+/// MLT-003-005: a multi-line title renders through the MCP tool to exactly
+/// the SVG the CLI's `pipeline` command produces, one `<text>` per line.
+#[tokio::test]
+async fn test_render_svg_multiline_titles_matches_cli_pipeline_svg() {
+    let source = mlt_fixture("multiline_titles.aelm");
+
+    let r = tools::render::render_svg(&cli(), &source, None, None).await;
+    assert!(
+        is_success(&r),
+        "render_svg should succeed: {}",
+        result_text(&r)
+    );
+    let mcp_svg = r.content[0]
+        .raw
+        .as_text()
+        .map(|t| t.text.clone())
+        .expect("first content is the SVG text");
+
+    let out = cli_stdout(
+        &[
+            "pipeline",
+            "--stdin",
+            "--stages",
+            "render",
+            "--render-format",
+            "svg",
+            "--theme",
+            "light",
+            "--json",
+        ],
+        &source,
+    );
+    let envelope: serde_json::Value = serde_json::from_slice(&out).expect("pipeline JSON");
+    let cli_svg = envelope["data"]["render"]["image_base64"]
+        .as_str()
+        .expect("render.image_base64");
+
+    assert_eq!(mcp_svg, cli_svg, "MCP and CLI must return the same SVG");
+    for line in ["Buck", "Error", "Amplifier", "Gate", "Driver", "Stage"] {
+        assert!(
+            mcp_svg.contains(&format!(">{line}</text>")),
+            "SVG must draw title line `{line}` as its own text element"
+        );
+    }
+    assert!(
+        !mcp_svg.contains("Error\nAmplifier"),
+        "the line break must not be drawn as literal text"
+    );
+}
+
+/// MLT-003-005: `validate` returns the CLI's `check --json` envelope for a
+/// multi-line title fixture, an unknown escape and an overlong title.
+#[tokio::test]
+async fn test_validate_multiline_title_fixtures_match_cli_check() {
+    for name in [
+        "multiline_titles.aelm",
+        "multiline_unknown_escape.aelm",
+        "multiline_overlong_title.aelm",
+    ] {
+        let source = mlt_fixture(name);
+        let r = tools::parse::validate(&cli(), &source).await;
+        let mcp: serde_json::Value = serde_json::from_str(&result_text(&r))
+            .unwrap_or_else(|e| panic!("{name}: validate output is not JSON: {e}"));
+        let cli_envelope: serde_json::Value =
+            serde_json::from_slice(&cli_stdout(&["check", "--stdin", "--json"], &source))
+                .expect("check JSON");
+        assert_eq!(
+            mcp, cli_envelope,
+            "{name}: MCP validate must equal CLI check"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_validate_unknown_escape_in_multiline_title_reports_e_str_001() {
+    let r = tools::parse::validate(&cli(), &mlt_fixture("multiline_unknown_escape.aelm")).await;
+    let text = result_text(&r);
+    assert!(text.contains("E_STR_001"), "{text}");
+    assert!(text.contains("\"success\": false"), "{text}");
+}
+
+/// EDG-006-004: a `connections {}` edge style renders through the MCP tool
+/// to exactly the SVG the CLI's `pipeline` command produces: the dashed
+/// connection carries `stroke-dasharray` and the label is drawn once, while
+/// the same circuit without the block has neither.
+#[tokio::test]
+async fn test_render_svg_edge_style_matches_cli_pipeline_svg() {
+    let source = mlt_fixture("edge_style.aelm");
+    let plain = mlt_fixture("edge_style_plain.aelm");
+
+    let r = tools::render::render_svg(&cli(), &source, None, None).await;
+    assert!(
+        is_success(&r),
+        "render_svg should succeed: {}",
+        result_text(&r)
+    );
+    let mcp_svg = r.content[0]
+        .raw
+        .as_text()
+        .map(|t| t.text.clone())
+        .expect("first content is the SVG text");
+
+    let pipeline_svg = |source: &str| {
+        let out = cli_stdout(
+            &[
+                "pipeline",
+                "--stdin",
+                "--stages",
+                "render",
+                "--render-format",
+                "svg",
+                "--theme",
+                "light",
+                "--json",
+            ],
+            source,
+        );
+        let envelope: serde_json::Value = serde_json::from_slice(&out).expect("pipeline JSON");
+        envelope["data"]["render"]["image_base64"]
+            .as_str()
+            .expect("render.image_base64")
+            .to_string()
+    };
+
+    assert_eq!(
+        mcp_svg,
+        pipeline_svg(&source),
+        "MCP and CLI must return the same SVG"
+    );
+    assert!(mcp_svg.contains("stroke-dasharray"), "dashed connection");
+    assert_eq!(mcp_svg.matches(">FB</text>").count(), 1, "label drawn once");
+
+    let plain_svg = pipeline_svg(&plain);
+    assert!(!plain_svg.contains("stroke-dasharray"));
+    assert!(!plain_svg.contains(">FB</text>"));
+}
+
+/// EDG-006-004: `validate` returns the CLI's `check --json` envelope for a
+/// valid edge style (no diagnostics) and for an invalid one (the `E_EDG_*`
+/// diagnostics with the CLI's positions).
+#[tokio::test]
+async fn test_validate_edge_style_fixtures_match_cli_check() {
+    for name in ["edge_style.aelm", "edge_style_invalid.aelm"] {
+        let source = mlt_fixture(name);
+        let r = tools::parse::validate(&cli(), &source).await;
+        let mcp: serde_json::Value = serde_json::from_str(&result_text(&r))
+            .unwrap_or_else(|e| panic!("{name}: validate output is not JSON: {e}"));
+        let cli_envelope: serde_json::Value =
+            serde_json::from_slice(&cli_stdout(&["check", "--stdin", "--json"], &source))
+                .expect("check JSON");
+        assert_eq!(
+            mcp, cli_envelope,
+            "{name}: MCP validate must equal CLI check"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_validate_valid_edge_style_succeeds_without_diagnostics() {
+    let r = tools::parse::validate(&cli(), &mlt_fixture("edge_style.aelm")).await;
+    let text = result_text(&r);
+    assert!(text.contains("\"success\": true"), "{text}");
+    assert!(!text.contains("E_EDG_"), "{text}");
+}
+
+#[tokio::test]
+async fn test_validate_invalid_edge_style_reports_the_edg_diagnostics() {
+    let r = tools::parse::validate(&cli(), &mlt_fixture("edge_style_invalid.aelm")).await;
+    let text = result_text(&r);
+    assert!(text.contains("\"success\": false"), "{text}");
+    for code in ["E_EDG_002", "E_EDG_003", "E_EDG_005"] {
+        assert!(text.contains(code), "{code} missing: {text}");
+    }
+}
+
+#[tokio::test]
+async fn test_render_svg_invalid_edge_style_is_an_error_not_a_plain_drawing() {
+    let r = tools::render::render_svg(&cli(), &mlt_fixture("edge_style_invalid.aelm"), None, None)
+        .await;
+    assert!(r.is_error == Some(true), "{}", result_text(&r));
+}
+
+/// MON-004-002: a `block_diagram` rendered through the MCP tool with an
+/// `astyle_source` is exactly the SVG `aelm pipeline --style` produces, and
+/// differs from the same diagram rendered without it.
+const MON_ASTYLE: &str = "#SRC { stroke_color: #ff0000; }\n";
+
+fn cli_pipeline_svg_with_style(source: &str, astyle: &str) -> String {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let style_path = dir.path().join("style.astyle");
+    std::fs::write(&style_path, astyle).expect("write astyle");
+    let style = style_path.to_string_lossy().into_owned();
+    let out = cli_stdout(
+        &[
+            "pipeline",
+            "--stdin",
+            "--style",
+            &style,
+            "--stages",
+            "render",
+            "--render-format",
+            "svg",
+            "--theme",
+            "light",
+            "--json",
+        ],
+        source,
+    );
+    let envelope: serde_json::Value = serde_json::from_slice(&out).expect("pipeline JSON");
+    envelope["data"]["render"]["image_base64"]
+        .as_str()
+        .expect("render.image_base64")
+        .to_string()
+}
+
+fn first_text(r: &rmcp::model::CallToolResult) -> String {
+    r.content[0]
+        .raw
+        .as_text()
+        .map(|t| t.text.clone())
+        .expect("first content is text")
+}
+
+#[tokio::test]
+async fn test_render_svg_with_astyle_source_matches_cli_pipeline_style_svg() {
+    let source = mlt_fixture("mon_blocks.aelm");
+
+    let styled = tools::render::render_svg(&cli(), &source, Some(MON_ASTYLE), None).await;
+    assert!(is_success(&styled), "{}", result_text(&styled));
+    let plain = tools::render::render_svg(&cli(), &source, None, None).await;
+    assert!(is_success(&plain), "{}", result_text(&plain));
+
+    let styled_svg = first_text(&styled);
+    assert_eq!(
+        styled_svg,
+        cli_pipeline_svg_with_style(&source, MON_ASTYLE),
+        "MCP and CLI must return the same styled SVG"
+    );
+    assert_ne!(styled_svg, first_text(&plain), "the style must take effect");
+    assert!(styled_svg.contains("rgb(255,0,0)"));
+    assert!(!first_text(&plain).contains("rgb(255,0,0)"));
+}
+
+#[tokio::test]
+async fn test_render_png_with_astyle_source_differs_from_unstyled_png() {
+    let source = mlt_fixture("mon_blocks.aelm");
+    let png = |astyle: Option<&'static str>| {
+        let source = source.clone();
+        async move {
+            let r = tools::render::render_png(&cli(), &source, astyle, Some(72), None).await;
+            assert!(is_success(&r), "{}", result_text(&r));
+            let image = r
+                .content
+                .iter()
+                .find_map(|c| c.raw.as_image().map(|i| i.data.clone()))
+                .expect("png image content");
+            image
+        }
+    };
+    assert_ne!(png(Some(MON_ASTYLE)).await, png(None).await);
+}
+
+/// MON-002-003/004/005: a stylesheet mistake is reported to the MCP caller
+/// next to the still-drawn diagram, naming the stylesheet and its line.
+#[tokio::test]
+async fn test_render_svg_with_invalid_astyle_source_reports_the_stylesheet_diagnostics() {
+    let source = mlt_fixture("mon_blocks.aelm");
+    let cases = [
+        ("#SRC { fill_color: red; }\n", "E051", "style.astyle", "red"),
+        (
+            "#NOPE { fill_color: #ff0000; }\n",
+            "E_MON_001",
+            "style.astyle",
+            "NOPE",
+        ),
+        ("#SRC { fill_color\n", "E050", "style.astyle", "parse error"),
+    ];
+
+    for (astyle, code, file, detail) in cases {
+        let r = tools::render::render_svg(&cli(), &source, Some(astyle), None).await;
+
+        assert!(
+            is_success(&r),
+            "the diagram is still returned: {}",
+            result_text(&r)
+        );
+        assert!(first_text(&r).starts_with("<?xml") || first_text(&r).contains("<svg"));
+        let text = result_text(&r);
+        assert!(text.contains(code), "{code} missing: {text}");
+        assert!(text.contains(file), "{file} missing: {text}");
+        assert!(text.contains(detail), "{detail} missing: {text}");
+    }
+}
+
 #[tokio::test]
 async fn test_render_svg_dark_theme() {
-    let r = tools::render::render_svg(&cli(), &rc_source(), Some("dark")).await;
+    let r = tools::render::render_svg(&cli(), &rc_source(), None, Some("dark")).await;
     assert!(is_success(&r), "render_svg dark should succeed");
 }
 
 #[tokio::test]
 async fn test_render_svg_invalid_source() {
-    let r = tools::render::render_svg(&cli(), "invalid", None).await;
+    let r = tools::render::render_svg(&cli(), "invalid", None, None).await;
     assert!(r.is_error == Some(true), "render_svg invalid should error");
 }
 
 #[tokio::test]
 async fn test_render_png_valid() {
-    let r = tools::render::render_png(&cli(), &rc_source(), Some(72), None).await;
+    let r = tools::render::render_png(&cli(), &rc_source(), None, Some(72), None).await;
     assert!(is_success(&r), "render_png should succeed");
 }
 
 #[tokio::test]
 async fn test_render_png_default_dpi() {
-    let r = tools::render::render_png(&cli(), &rc_source(), None, Some("light")).await;
+    let r = tools::render::render_png(&cli(), &rc_source(), None, None, Some("light")).await;
     assert!(is_success(&r), "render_png default dpi should succeed");
 }
 

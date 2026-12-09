@@ -1,0 +1,15 @@
+# aelm-version: 0.6.0
+module Top {
+    stereotype: block_diagram
+    instances {
+        GOOD_INST: Good place: (0, 0)
+        GONE: nowhere.Missing place: (20, 0)
+    }
+}
+
+module Good {
+    stereotype: block_diagram
+    instances {
+        PSU: block(shape: rect, label: "Good PSU") place: (0, 0)
+    }
+}

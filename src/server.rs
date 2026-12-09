@@ -45,9 +45,26 @@ pub struct RenderArgs {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RenderSvgArgs {
+    /// Aelm circuit source (`.aelm` text).
+    pub source: String,
+    /// `.astyle` stylesheet text applied to the render, e.g. domain colors
+    /// for a `block_diagram`. Omit to render with the default style.
+    #[serde(default)]
+    pub astyle_source: Option<String>,
+    /// Theme: `light` (default) or `dark`.
+    #[serde(default)]
+    pub theme: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RenderPngArgs {
     /// Aelm circuit source (`.aelm` text).
     pub source: String,
+    /// `.astyle` stylesheet text applied to the render, e.g. domain colors
+    /// for a `block_diagram`. Omit to render with the default style.
+    #[serde(default)]
+    pub astyle_source: Option<String>,
     /// PNG resolution in DPI (default 150).
     #[serde(default)]
     pub dpi: Option<u32>,
@@ -156,6 +173,20 @@ pub struct AnalyzeArgs {
     /// Aelm circuit source (`.aelm` text).
     pub source: String,
     /// Restrict analysis to a single module by name.
+    #[serde(default)]
+    pub module: Option<String>,
+}
+
+/// Arguments for `export_drilldown`. The drill-down depth limit is a fixed
+/// constant of the exporter, so unknown fields (e.g. `max_depth`) are rejected.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DrilldownArgs {
+    /// Path to the top-level `.aelm` file of a hierarchical block diagram. Module
+    /// references are resolved against files next to it, so a path is required
+    /// (source text cannot be used).
+    pub path: String,
+    /// Root module name (default: first module of the file).
     #[serde(default)]
     pub module: Option<String>,
 }
@@ -799,15 +830,30 @@ impl AelmMcpServer {
     }
 
     #[tool(
-        description = "Render a circuit to an SVG image (returns SVG text and an inline image)."
+        description = "Render a circuit to an SVG image (returns SVG text and an inline image). Pass astyle_source to apply a .astyle stylesheet (e.g. domain colors on a block_diagram, which is monochrome by default)."
     )]
-    async fn render_svg(&self, Parameters(a): Parameters<RenderArgs>) -> CallToolResult {
-        tools::render::render_svg(&self.cli, &a.source, a.theme.as_deref()).await
+    async fn render_svg(&self, Parameters(a): Parameters<RenderSvgArgs>) -> CallToolResult {
+        tools::render::render_svg(
+            &self.cli,
+            &a.source,
+            a.astyle_source.as_deref(),
+            a.theme.as_deref(),
+        )
+        .await
     }
 
-    #[tool(description = "Render a circuit to a PNG image (returns an inline image).")]
+    #[tool(
+        description = "Render a circuit to a PNG image (returns an inline image). Pass astyle_source to apply a .astyle stylesheet (e.g. domain colors on a block_diagram, which is monochrome by default)."
+    )]
     async fn render_png(&self, Parameters(a): Parameters<RenderPngArgs>) -> CallToolResult {
-        tools::render::render_png(&self.cli, &a.source, a.dpi, a.theme.as_deref()).await
+        tools::render::render_png(
+            &self.cli,
+            &a.source,
+            a.astyle_source.as_deref(),
+            a.dpi,
+            a.theme.as_deref(),
+        )
+        .await
     }
 
     #[tool(
@@ -896,6 +942,18 @@ impl AelmMcpServer {
     )]
     async fn extract_bom(&self, Parameters(a): Parameters<AnalyzeArgs>) -> CallToolResult {
         tools::project::extract_bom(&self.cli, &a.source, a.module.as_deref()).await
+    }
+
+    #[tool(
+        description = "Export a hierarchical block diagram as one SVG per module level. Starting from the \
+         root module, every module reference is followed (fixed depth limit 16; cycles and unresolved \
+         references are reported as diagnostics, not followed). Each parent SVG wraps the blocks of \
+         resolved references in an `<a href=\"<Child>.svg\">` link to the child level's file name. \
+         Returns `data.levels[]` (module, file, depth, parent, parent_block, svg) in breadth-first \
+         order plus `diagnostics` (E_DDN_001 unresolved, E_DDN_002 cycle, E_DDN_003 depth limit)."
+    )]
+    async fn export_drilldown(&self, Parameters(a): Parameters<DrilldownArgs>) -> CallToolResult {
+        tools::drilldown::export_drilldown(&self.cli, &a.path, a.module.as_deref()).await
     }
 
     #[tool(

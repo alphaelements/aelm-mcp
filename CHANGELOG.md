@@ -3,7 +3,9 @@
 Format: [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html).
 
-## [0.7.3] - 2026-12-09
+## [Unreleased]
+
+## [0.7.4] - 2026-12-09
 
 ### Added
 
@@ -20,6 +22,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html).
   style control, project config, qualified nets, and all new MCP tools.
   Distributed via new `plugin/agents/` directory.
 - `plugin/agents/` added to `package.json` `files[]` for distribution.
+- **`export_drilldown` tool.** Exports a hierarchical block diagram as one
+  linked SVG per module level by running `aelm export-drilldown --json`.
+- **P0-P7 block diagram doc updates.** dsl-reference, drc-rules, cli
+  reference updated for escape decode, border style cascade, shape dispatch,
+  new shapes, multiline title, edge_style, monochrome theme, drilldown SVG.
 
 ### Changed
 

@@ -101,23 +101,23 @@ namespace as the block-diagram/connector codes above.
 |------|----------|-------------|-------|
 | E_BD_001 | Error | `flow_node` instance referenced inside a `connections{}` block | `aelm-parser` |
 | E_BD_002 | Error | Electrical `instance.pin` endpoint referenced inside a `flow{}` block | `aelm-parser` |
-| E_BD_003 | Error | `block(...)` primitive missing `shape:` or naming an unknown shape | `aelm-parser` |
+| E_BD_003 | Error | `block(...)` primitive naming an unknown shape (an omitted `shape:` is a rect) | `aelm-parser` |
 | E_BD_004 | Error | `flow_node(...)` primitive missing `shape:` or naming an unknown shape | `aelm-parser` |
 | E_BD_006 | Error | `rot:`/`mirror:` used on an orientation-fixed `block`/`flow_node` primitive | `aelm-parser` |
-| E_BD_007 | Error | Flow endpoint `Block.Item` names a sub-item the block does not declare | `aelm-parser` |
-| E_BD_101 | Error | Symbol template of a block shape with implicit pins is not registered | `aelm-render` |
-| E_BD_102 | Error | Declared block port has the name of an implicit pin of the block's shape | `aelm-render` |
+| E_BD_007 | Error | Flow endpoint `Block.Item` names a sub-item that the block does not declare in `items {}` / `display {}` | `aelm-parser` |
 | E_BD_107 | Error | `unfold:` set on a part instance instead of a module-reference instance | `aelm-parser` |
 | E_BD_108 | Error | Same-file circular `unfold:` expansion (module X unfolds into Y unfolds into X) | `aelm-parser` |
 | E_BD_109 | *(retired)* | Previously: `unfold:` targets a module resolved only through a `use` import. Retired by t214 — cross-file `unfold:` now expands the same way a same-file target does, so this condition can no longer occur | `aelm-parser` |
 | E_BD_100 | Error | Block nesting depth exceeds the maximum supported depth | `aelm-render` |
+| E_BD_101 | Error | The symbol template of a block shape that carries implicit pins (`opamp`, `sum_junction`, `gnd`, `power`) is not registered, so its pins cannot be attached | `aelm-render` |
+| E_BD_102 | Error | A declared `ports {}` entry has the same name as an implicit pin of the block's shape (e.g. `out` on an `opamp`) | `aelm-render` |
 | W_BD_103 | Warning | Nested child's computed bounding box overflows past the parent origin; parent block expanded | `aelm-render` |
 | W_BD_106 | Warning | Top-level `block()`/`unfold:`-expanded instance bbox overlaps a sibling (compares each block's full drawn/hit-tested `block_size` box as-is; no port-stub margin is added or subtracted) | `aelm-render` |
 | W_BD_110 | Warning | `unfold:` expansion of a module that declares `flow_edges`/`bundle_links`/`groups`/`notes`/`figures`/`connectors` — `BlockInstance` has no equivalent slot for these, so they are omitted from the expanded view instead of being silently dropped | `aelm-parser` |
 | W_BD_111 | Warning | A non-circular `unfold:` chain reached the maximum supported nesting depth (64 levels) before finishing; the instance is left un-expanded | `aelm-parser` |
-| W_BD_112 | Warning | Block title line is wider than `TITLE_LINE_MAX_WIDTH_GRID`; the text is drawn in full, not truncated | `aelm-parser` |
-| W_BD_113 | Warning | Explicitly sized block cannot hold its title; the size is kept and the title is drawn in full, not truncated | `aelm-render` |
-| E_BD_114 | Error | `block(...)` sets only one of `width:`/`height:`, or a value that is not a positive number of grid units | `aelm-parser` |
+| W_BD_112 | Warning | A block title line is wider than `TITLE_LINE_MAX_WIDTH_GRID` (14.4 grid = 40 half-width / 20 full-width glyphs); reported once per offending line with its 1-based line number, measured width, and the limit. The text is drawn in full, never truncated; break the line with `\n` | `aelm-parser` |
+| W_BD_113 | Warning | A block with an explicit size cannot hold its title (the title band for its line count, or its widest line, plus padding exceeds the specified size). The specified size is kept and the title is drawn in full; the message gives the block name, the specified size, the needed size, and the fix (enlarge the block or use fewer title lines) | `aelm-render` |
+| E_BD_114 | Error | A `block(...)` sets only one of `width:` / `height:`, or a value that is not a positive number of grid units | `aelm-parser` |
 | E_CN_001 | Error | `connector(...)` instance missing `tag:` or with an empty `signals {}` block | `aelm-parser` |
 | E_CN_005 | Error | `connector(...)` `expose { edge: }` value outside `left`/`right`/`top`/`bottom` | `aelm-parser` |
 

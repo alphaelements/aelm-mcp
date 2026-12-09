@@ -167,9 +167,10 @@ data (not just a syntax check) — use it whenever you need to confirm a
   user wants to tweak `R` and see `fc` update, that is `calcs {}` (rule 1/3).
 - **Writing a top-level `math {}` block** — there is no such block; math
   fences (`$...$`) only exist inside a `note` body (rule 1, item 2).
-- **Escaping backslashes in math fences** — aelm string literals do not
-  process backslash escapes; write `"$\frac{1}{2}$"` with a single
-  backslash, not `"$\\frac{1}{2}$"`.
+- **Escaping backslashes in math fences** — string literals decode `\n`,
+  `\\` and `\"` only outside `$...$` fences; inside a fence backslashes are
+  verbatim, so write `"$\frac{1}{2}$"` with a single backslash, not
+  `"$\\frac{1}{2}$"`.
 - **Putting measured/CSV data in `figures {}` as a hand-drawn polyline**
   instead of `plots {}` — plots give you axes, ticks, decimation (LTTB for
   >2000 points), and log-scale support that figures do not (rule 4).

@@ -1,0 +1,11 @@
+# aelm-version: 0.6.0
+
+module MultilineTitles {
+    stereotype: block_diagram
+
+    instances {
+        SINGLE: block(shape: rect, label: "Buck") place: (0, 0)
+        TWO: block(shape: rect, label: "Error\nAmplifier") place: (14, 0)
+        THREE: block(shape: rect, label: "Gate\nDriver\nStage") place: (30, 0)
+    }
+}

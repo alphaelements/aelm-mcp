@@ -201,6 +201,32 @@ aelm analyze geometry circuit.aelm --json --raw --check grid-alignment,text-inte
 cat circuit.aelm | aelm analyze geometry --stdin --json
 ```
 
+### §3.8 export-drilldown — Hierarchical Block Diagram to Linked SVGs
+
+```
+aelm export-drilldown <INPUT> --out-dir <DIR> [-m <ROOT_MODULE>] [-s <STYLE.astyle>] [--json]
+```
+
+| Argument/Flag | Type | Default | Description |
+|----------|------|---------|-------------|
+| `INPUT` | path | (required) | Top-level `.aelm` file |
+| `--out-dir <DIR>` | path | (required) | Output directory, created if missing |
+| `-m`, `--module <NAME>` | string | file's top module | Root module |
+| `-s`, `--style <FILE>` | path | auto-detected | `.astyle` applied to every level |
+
+Writes `<DIR>/<Module>.svg` for the root and every module reachable through module references
+(fixed depth limit 16 — there is no depth option; `--max-depth` is rejected). Blocks of resolved
+references link to the child file by relative `href`. Unresolved references, cycles and over-deep
+chains are reported as diagnostics `E_DDN_001` / `E_DDN_002` / `E_DDN_003` (warnings: exit code `0`)
+and left unlinked. With `--json`, stdout carries `{ success, data: { input, out_dir, root, files,
+levels[] }, diagnostics }`. Full reference: `dsl-reference.md`, "Drill-down SVG export".
+
+**Examples**:
+```bash
+aelm export-drilldown system.aelm --out-dir out/
+aelm export-drilldown system.aelm --out-dir out/ --module Board --json
+```
+
 ---
 
 ## §4 Global Options

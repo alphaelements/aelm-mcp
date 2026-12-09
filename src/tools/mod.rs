@@ -7,6 +7,7 @@
 pub mod advanced;
 pub mod decoupling_cluster;
 pub mod docs;
+pub mod drilldown;
 pub mod edit;
 pub mod examples;
 pub mod fields;

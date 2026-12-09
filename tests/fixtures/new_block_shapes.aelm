@@ -1,0 +1,17 @@
+# aelm-version: 0.6.0
+module M {
+    stereotype: block_diagram
+    instances {
+        AMP: block(shape: opamp, label: "AMP") place: (10, 0)
+        SUM: block(shape: sum_junction, label: "SUM") place: (0, 0)
+        G1: block(shape: gnd, label: "G1") place: (0, 10)
+        P1: block(shape: power, label: "P1") place: (10, 10)
+    }
+    connections {
+        SUM.out -> AMP.in_pos
+        P1.bottom -> AMP.in_neg
+        AMP.out -> SUM.in_left
+        G1.top -> SUM.in_bottom
+        P1.bottom -> SUM.in_top
+    }
+}

@@ -1,0 +1,9 @@
+# aelm-version: 0.6.0
+
+module MultilineEscape {
+    stereotype: block_diagram
+
+    instances {
+        BAD: block(shape: rect, label: "Err\qor\nAmp") place: (0, 0)
+    }
+}

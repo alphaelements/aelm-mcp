@@ -1,0 +1,29 @@
+# aelm-version: 0.6.0
+
+module EdgeStyleInvalid {
+    stereotype: block_diagram
+
+    instances {
+        SRC: block(shape: rect, label: "Source") {
+            ports {
+                a: bidirectional inout
+                b: bidirectional inout
+                c: bidirectional inout
+            }
+        } place: (0, 0)
+
+        SNK: block(shape: rect, label: "Sink") {
+            ports {
+                a: bidirectional inout
+                b: bidirectional inout
+                c: bidirectional inout
+            }
+        } place: (16, 0)
+    }
+
+    connections {
+        SRC.a -> SNK.a [colour: red]
+        SRC.b -> SNK.b [line_style: wavy]
+        SRC.c -> SNK.c [line_width: 0]
+    }
+}
