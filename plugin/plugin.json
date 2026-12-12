@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "aelm-mcp",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "MCP server for the Aelm circuit-CAD toolchain. Lets an AI parse, render, analyze, and edit text-based electronic circuit diagrams.",
   "author": {
     "name": "AlphaElements",
